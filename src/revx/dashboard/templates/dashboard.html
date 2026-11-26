@@ -10,19 +10,30 @@
     <header>
         <div class="header-inner">
             <div class="logo">
-                <h1>REVX<span class="accent">STUDIO</span></h1>
-                <p class="tagline">REVX NOMAD · Local-First Autonomous Vlog Production</p>
+                <div class="logo-row">
+                    <h1>REVX<span class="accent">STUDIO</span></h1>
+                    <span class="live-indicator" id="live-indicator">
+                        <span class="live-dot" id="live-dot"></span>
+                        <span id="live-status-text">Live Sync</span>
+                    </span>
+                </div>
+                <p class="tagline">REVX NOMAD · Local-First Autonomous Motorcycle Vlog Console</p>
             </div>
             <div class="header-status">
-                <span class="pill {{ 'pill-ok' if ssd_connected else 'pill-error' }}">
+                <button type="button" id="btn-toggle-sync" class="btn-secondary btn-xs">Pause Sync</button>
+                <button type="button" id="btn-refresh-now" class="btn-secondary btn-xs">Refresh</button>
+                <span class="pill {{ 'pill-ok' if discord_configured else 'pill-warn' }}">
+                    {{ 'Discord On' if discord_configured else 'Discord Off' }}
+                </span>
+                <span id="header-ssd-pill" class="pill {{ 'pill-ok' if ssd_connected else 'pill-error' }}">
                     {{ 'SSD Connected' if ssd_connected else ('SSD Disconnected' if ssd_configured else 'SSD Not Configured') }}
                 </span>
             </div>
         </div>
     </header>
 
-    <main>
-        <!-- Status Grid -->
+    <main data-current-day="{{ current_day }}" data-current-state="{{ production_state }}">
+        <!-- Top Telemetry Grid -->
         <section class="status-grid">
             <div class="card {{ 'card-ok' if ssd_connected else 'card-error' }}">
                 <h3>External SSD</h3>
@@ -30,27 +41,62 @@
                     {{ ssd_volume_name if ssd_connected else ('Disconnected' if ssd_configured else 'Not Configured') }}
                 </div>
                 {% if ssd_connected %}
-                <p class="stat">{{ ssd_free_gb }} GB free / {{ ssd_total_gb }} GB total</p>
+                <div class="meter-bar" title="SSD used capacity">
+                    <div id="ssd-meter-fill" class="meter-fill {{ 'warn' if storage_status == 'warning' else ('crit' if storage_status == 'critical' else '') }}" style="width: {{ ssd_used_pct }}%;"></div>
+                </div>
+                <p class="stat" id="ssd-space-text">{{ ssd_free_gb }} GB free / {{ ssd_total_gb }} GB total</p>
                 {% endif %}
             </div>
 
             <div class="card">
                 <h3>Current Production Day</h3>
-                <div class="day-number">{{ current_day }}</div>
-                <p class="stat">{{ production_state }}</p>
+                <div class="day-number" id="day-number">{{ current_day }}</div>
+                <p class="stat" style="margin-top: 0.35rem;">
+                    <span id="production-state-badge" class="state-badge state-{{ production_state | lower }}">{{ production_state }}</span>
+                    {% if selected_day %}
+                    · <a href="/" style="color: var(--accent);">Back to Active</a>
+                    {% endif %}
+                </p>
             </div>
 
             <div class="card">
                 <h3>Incoming Videos</h3>
-                <div class="stat-large">{{ incoming_count }}</div>
+                <div class="stat-large" id="incoming-count-val">{{ incoming_count }}</div>
                 <p class="stat">files in 01_INCOMING</p>
             </div>
 
             <div class="card {{ 'card-ok' if production_state in ('READY_FOR_REVIEW', 'INGESTED', 'ANALYZED', 'PLAN_READY', 'RENDERED') else '' }}">
                 <h3>Production Stage</h3>
-                <div class="production-state">{{ progress_msg }}</div>
+                <div class="production-state" id="production-stage-msg">{{ progress_msg }}</div>
             </div>
         </section>
+
+        <!-- Interactive 8-Stage Pipeline Tracker -->
+        <section class="card pipeline-card">
+            <div class="table-toolbar" style="margin-bottom: 0;">
+                <h3>Autonomous Pipeline Progress</h3>
+                <span class="stat" id="pipeline-caption">{{ current_day }} · {{ production_state }}</span>
+            </div>
+            <div class="pipeline-track" id="pipeline-track">
+                {% for st in pipeline_steps %}
+                <div class="pipeline-step step-{{ st.status }}" data-step-id="{{ st.id }}">
+                    <span class="step-dot">
+                        {% if st.status == 'done' %}✓{% elif st.status == 'error' %}!{% elif st.status == 'active' %}●{% else %}{{ loop.index }}{% endif %}
+                    </span>
+                    <span>{{ st.label }}</span>
+                </div>
+                {% endfor %}
+            </div>
+        </section>
+
+        <!-- Workspace View Switcher -->
+        <nav class="workspace-tabs" aria-label="Workspace Sections">
+            <button type="button" class="tab-btn active" data-tab="all">All Workspace</button>
+            <button type="button" class="tab-btn" data-tab="brief">Brief &amp; Edit Plan</button>
+            <button type="button" class="tab-btn" data-tab="media">Media &amp; Storyboards</button>
+            <button type="button" class="tab-btn" data-tab="export">Video &amp; QC</button>
+            <button type="button" class="tab-btn" data-tab="system">Alerts &amp; Logs</button>
+        </nav>
 
         {% if storage_status == 'warning' %}
         <section class="warning-banner">
@@ -63,7 +109,7 @@
         {% endif %}
 
         {% if error_msg or can_resume %}
-        <section class="error-banner">
+        <section class="error-banner" data-section="brief">
             {% if error_msg %}
             <p>Error: {{ error_msg }}</p>
             {% endif %}
@@ -76,7 +122,7 @@
         {% endif %}
 
         {% if recovery_files %}
-        <section class="card card-highlight" style="margin-bottom: 1.5rem;">
+        <section class="card card-highlight" style="margin-bottom: 1.5rem;" data-section="media">
             <h2>Controlled Recovery Queue</h2>
             <p class="stat" style="margin-bottom: 0.75rem;">
                 {{ recovery_files|length }} file(s) arrived after the active job was frozen and were safely isolated from the active timeline.
@@ -112,14 +158,15 @@
         {% endif %}
 
         {% if export_path %}
-        <section class="export-banner">
-            <p>Export Location: <code>{{ export_path }}</code></p>
+        <section class="export-banner" data-section="export">
+            <span>Export Location: <code id="export-path-code">{{ export_path }}</code></span>
+            <button type="button" class="btn-secondary btn-xs copy-btn" data-copy="{{ export_path }}">Copy Path</button>
         </section>
         {% endif %}
 
         <!-- SSD Setup Helper if unconfigured -->
         {% if not ssd_configured %}
-        <section class="card card-highlight note-section">
+        <section class="card card-highlight note-section" data-section="system">
             <h2>Configure External SSD</h2>
             <p>Select or enter the mount path of your external SSD (e.g. <code>/Volumes/REVX_SSD</code>).</p>
             {% if available_volumes %}
@@ -139,17 +186,27 @@
         </section>
         {% endif %}
 
-        <!-- Daily Creative Note & Voice Recording -->
+        <!-- Daily Creative Note & Interactive Voice Recorder -->
         {% if needs_note %}
-        <section class="card card-highlight note-section">
+        <section class="card card-highlight note-section" data-section="brief">
             <h2>What happened today?</h2>
-            <p>Describe the day's ride and main highlight — write a short note or record a voice note below. Submitting starts ingestion automatically.</p>
+            <p class="stat" style="margin-bottom: 0.75rem;">
+                Describe the day's ride and main highlight — tap quick ride tags, type a brief, or record a voice note. Submitting starts automated production.
+            </p>
 
             {% if active_job and active_job.creative_note %}
             <div class="saved-note">
                 <strong>Current saved note:</strong> {{ active_job.creative_note }}
             </div>
             {% endif %}
+
+            <div class="chip-row" aria-label="Quick Ride Tags">
+                <button type="button" class="tag-chip" data-tag="Early dawn cold start">Early dawn cold start</button>
+                <button type="button" class="tag-chip" data-tag="Highlight: mountain ridge switchbacks">Mountain ridge switchbacks</button>
+                <button type="button" class="tag-chip" data-tag="Heavy wind/highway stretch">Highway stretch</button>
+                <button type="button" class="tag-chip" data-tag="Highlight: clear exhaust note run">Clear exhaust run</button>
+                <button type="button" class="tag-chip" data-tag="Golden hour sunset outro">Sunset outro</button>
+            </div>
 
             <form id="daily-note-form" method="post" action="/submit-note" enctype="multipart/form-data">
                 <textarea
@@ -159,6 +216,9 @@
                     rows="4"
                     class="note-input"
                 >{{ active_job.creative_note if active_job and active_job.creative_note else '' }}</textarea>
+                <div class="input-meta">
+                    <span id="note-char-count">0 characters</span>
+                </div>
 
                 <div class="voice-recorder-box">
                     <div class="recorder-controls">
@@ -168,8 +228,10 @@
                         <button type="button" id="btn-stop-voice" class="btn-secondary" disabled>
                             Stop Recording
                         </button>
+                        <span id="recording-timer" class="state-badge" style="display:none;">00:00</span>
                         <span id="recording-status" class="stat">Ready to record</span>
                     </div>
+                    <canvas id="voice-waveform" class="waveform-canvas" width="600" height="44"></canvas>
                     <audio id="voice-preview" controls style="display:none; margin-top:0.75rem; width:100%;"></audio>
                 </div>
 
@@ -186,16 +248,40 @@
         </section>
         {% endif %}
 
-        <!-- Claude Editorial Plan -->
+        <!-- Interactive Claude Editorial Plan & NLE Timeline -->
         {% if edit_plan %}
-        <section class="card card-ok" style="margin-bottom: 2rem;">
-            <h2>Claude Edit Plan — {{ current_day }}</h2>
-            <p style="margin-bottom: 0.5rem;"><strong>Story:</strong> {{ edit_plan.story_summary }}</p>
-            <p class="stat" style="margin-bottom: 0.75rem;">
+        <section class="card card-ok" style="margin-bottom: 1.75rem;" data-section="brief">
+            <div class="table-toolbar">
+                <h2>Claude Edit Plan — {{ current_day }}</h2>
+                <div style="display:flex; gap:0.5rem;">
+                    <button type="button" class="btn-secondary btn-xs" id="btn-toggle-plan-json" data-day="{{ current_day }}">Inspect JSON</button>
+                    <a href="/api/job/{{ current_day }}/edit-plan" class="btn-secondary btn-xs">Raw Endpoint</a>
+                </div>
+            </div>
+            <p style="margin-bottom: 0.4rem;"><strong>Story:</strong> {{ edit_plan.story_summary }}</p>
+            <p class="stat" style="margin-bottom: 0.85rem;">
                 <strong>Highlight:</strong> {{ edit_plan.main_highlight }} ·
-                Target: {{ "%.0f" | format(edit_plan.target_duration) }}s @ {{ edit_plan.resolution }} {{ edit_plan.timeline_fps }}fps ·
-                <a href="/api/job/{{ current_day }}/edit-plan" style="color: var(--accent);">View Plan JSON</a>
+                Target: {{ "%.0f" | format(edit_plan.target_duration) }}s @ {{ edit_plan.resolution }} {{ edit_plan.timeline_fps }}fps
             </p>
+
+            <!-- Proportional Interactive NLE Segment Track -->
+            <div class="nle-timeline" id="nle-timeline-track">
+                {% for seg in edit_plan.segment_sequence %}
+                {% set seg_dur = ((seg.end_time - seg.start_time) / seg.playback_speed) %}
+                <div
+                    class="nle-seg role-{{ seg.storytelling_role }}"
+                    style="flex: {{ [seg_dur, 0.5] | max }};"
+                    data-seg-idx="{{ loop.index0 }}"
+                    data-clip="{{ seg.source_clip_id }}"
+                    data-tl-start="{{ timeline_data.segments[loop.index0].timeline_start if timeline_data and timeline_data.segments|length > loop.index0 else 0 }}"
+                    title="Click to seek preview: #{{ loop.index }} {{ seg.source_clip_id }} ({{ seg.storytelling_role }})"
+                >
+                    <strong>#{{ loop.index }} {{ seg.storytelling_role }}</strong>
+                    <span>{{ "%.1f" | format(seg_dur) }}s · {{ seg.playback_speed }}x · {{ seg.transition_type }}</span>
+                </div>
+                {% endfor %}
+            </div>
+
             <table class="jobs-table">
                 <thead>
                     <tr>
@@ -224,14 +310,16 @@
                     {% endfor %}
                 </tbody>
             </table>
+            <pre id="plan-json-drawer" class="code-drawer" style="display:none;"></pre>
+
             {% if can_render %}
             <form method="post" action="/job/{{ current_day }}/render" style="margin-top: 1rem;">
-                <button type="submit" class="btn-submit">Render 4K & 1080p Export</button>
+                <button type="submit" class="btn-submit">Render 4K &amp; 1080p Export</button>
             </form>
             {% endif %}
         </section>
         {% elif can_retry_plan %}
-        <section class="card card-highlight" style="margin-bottom: 2rem;">
+        <section class="card card-highlight" style="margin-bottom: 1.75rem;" data-section="brief">
             <h2>Claude Creative Planning — {{ current_day }}</h2>
             <p class="stat" style="margin-bottom: 1rem;">
                 Local analysis is complete and cached. Run or resume Claude edit planning without re-ingesting footage.
@@ -242,26 +330,53 @@
         </section>
         {% endif %}
 
-        <!-- Rendered Output Summary (Milestone 6) -->
+        <!-- Rendered Output Summary & Embedded 1080p Player -->
         {% if render_report %}
-        <section class="card card-ok" style="margin-bottom: 2rem;">
-            <h2>Rendered Vlog Output — {{ current_day }}</h2>
-            <p class="stat" style="margin-bottom: 0.75rem;">
+        <section class="card card-ok" style="margin-bottom: 1.75rem;" data-section="export">
+            <div class="table-toolbar">
+                <h2>Rendered Vlog Output — {{ current_day }}</h2>
+                <div style="display:flex; gap:0.5rem;">
+                    <a href="/api/job/{{ current_day }}/render-report" class="btn-secondary btn-xs">Render JSON</a>
+                    <a href="/api/job/{{ current_day }}/srt" class="btn-secondary btn-xs">SRT Captions</a>
+                </div>
+            </div>
+            <p class="stat" style="margin-bottom: 0.9rem;">
                 {{ render_report.resolution }} @ {{ render_report.fps }}fps ·
                 {{ "%.1f" | format(render_report.duration_seconds) }}s ·
                 {{ "%.1f" | format(render_report.file_size_bytes / (1024 * 1024)) }} MB ·
-                Encoder: <code>{{ render_report.encoder_used }}</code> ·
-                <a href="/api/job/{{ current_day }}/render-report" style="color: var(--accent);">Render JSON</a> ·
-                <a href="/api/job/{{ current_day }}/srt" style="color: var(--accent);">SRT Captions</a>
+                Encoder: <code>{{ render_report.encoder_used }}</code>
             </p>
-            {% if has_thumbnail %}
-            <div style="margin-bottom: 1rem;">
-                <img src="/api/job/{{ current_day }}/thumbnail" alt="Highlight thumbnail {{ current_day }}" style="max-width: 520px; width: 100%; border-radius: 8px; border: 1px solid var(--border);">
+
+            <div class="media-split">
+                {% if has_preview_video %}
+                <div>
+                    <p class="stat" style="margin-bottom:0.35rem;">1080p Review Preview Player</p>
+                    <video id="preview-player" class="video-player" controls preload="metadata" poster="{{ '/api/job/' + current_day + '/thumbnail' if has_thumbnail else '' }}">
+                        <source src="/api/job/{{ current_day }}/preview-video" type="video/mp4">
+                    </video>
+                </div>
+                {% endif %}
+                {% if has_thumbnail %}
+                <div>
+                    <p class="stat" style="margin-bottom:0.35rem;">Highlight Thumbnail (Click to Zoom)</p>
+                    <img src="/api/job/{{ current_day }}/thumbnail" alt="Highlight thumbnail {{ current_day }}" class="thumb-preview lightbox-trigger" data-title="Highlight Thumbnail — {{ current_day }}">
+                </div>
+                {% endif %}
             </div>
-            {% endif %}
-            <p class="stat">Final 4K MP4: <code>{{ render_report.final_video_path }}</code></p>
-            <p class="stat">1080p Preview: <code>{{ render_report.preview_video_path }}</code></p>
-            <p class="stat">Captions SRT: <code>{{ render_report.srt_path }}</code></p>
+
+            <div class="path-row">
+                <span>Final 4K MP4: <code>{{ render_report.final_video_path }}</code></span>
+                <button type="button" class="btn-secondary btn-xs copy-btn" data-copy="{{ render_report.final_video_path }}">Copy</button>
+            </div>
+            <div class="path-row">
+                <span>1080p Preview: <code>{{ render_report.preview_video_path }}</code></span>
+                <button type="button" class="btn-secondary btn-xs copy-btn" data-copy="{{ render_report.preview_video_path }}">Copy</button>
+            </div>
+            <div class="path-row">
+                <span>Captions SRT: <code>{{ render_report.srt_path }}</code></span>
+                <button type="button" class="btn-secondary btn-xs copy-btn" data-copy="{{ render_report.srt_path }}">Copy</button>
+            </div>
+
             {% if can_qc %}
             <form method="post" action="/job/{{ current_day }}/qc" style="margin-top: 1rem;">
                 <button type="submit" class="btn-submit">Run Technical Quality Control</button>
@@ -270,16 +385,18 @@
         </section>
         {% endif %}
 
-        <!-- Quality Control Gate (Milestone 7) -->
+        <!-- Quality Control Gate -->
         {% if qc_report %}
-        <section class="card {{ 'card-ok' if qc_report.passed else 'card-error' }}" style="margin-bottom: 2rem;">
-            <h2>Quality Control Gate — {{ current_day }} ({{ 'PASSED' if qc_report.passed else 'FAILED' }})</h2>
+        <section class="card {{ 'card-ok' if qc_report.passed else 'card-error' }}" style="margin-bottom: 1.75rem;" data-section="export">
+            <div class="table-toolbar">
+                <h2>Quality Control Gate — {{ current_day }} ({{ 'PASSED' if qc_report.passed else 'FAILED' }})</h2>
+                <a href="/api/job/{{ current_day }}/qc" class="btn-secondary btn-xs">View QC JSON</a>
+            </div>
             <p class="stat" style="margin-bottom: 0.75rem;">
                 Measured: {{ qc_report.actual_resolution }} @ {{ qc_report.actual_fps }}fps ·
                 {{ "%.2f" | format(qc_report.actual_duration_seconds) }}s ·
                 Loudness: {{ qc_report.integrated_lufs if qc_report.integrated_lufs is not none else 'N/A' }} LUFS
-                (TP {{ qc_report.true_peak_dbfs if qc_report.true_peak_dbfs is not none else 'N/A' }} dBFS) ·
-                <a href="/api/job/{{ current_day }}/qc" style="color: var(--accent);">View QC JSON</a>
+                (TP {{ qc_report.true_peak_dbfs if qc_report.true_peak_dbfs is not none else 'N/A' }} dBFS)
             </p>
             <table class="jobs-table">
                 <thead>
@@ -293,7 +410,7 @@
                     {% for item in qc_report.checks %}
                     <tr>
                         <td><code>{{ item.name }}</code></td>
-                        <td><span class="state-badge">{{ item.severity | upper }}</span></td>
+                        <td><span class="state-badge state-{{ item.severity }}">{{ item.severity | upper }}</span></td>
                         <td>{{ item.message }}</td>
                     </tr>
                     {% endfor %}
@@ -302,18 +419,22 @@
         </section>
         {% endif %}
 
-        <!-- Local Media Intelligence & Storyboard -->
+        <!-- Local Media Intelligence & Interactive Storyboards -->
         {% if analysis_summary %}
-        <section class="card" style="margin-bottom: 2rem;">
-            <h2>Local Media Intelligence — {{ current_day }}</h2>
-            <p class="stat" style="margin-bottom: 0.75rem;">
+        <section class="card" style="margin-bottom: 1.75rem;" data-section="media">
+            <div class="table-toolbar">
+                <h2>Local Media Intelligence — {{ current_day }}</h2>
+                <div style="display:flex; gap:0.5rem;">
+                    <a href="/api/job/{{ current_day }}/analysis" class="btn-secondary btn-xs">Analysis JSON</a>
+                    <a href="/api/job/{{ current_day }}/transcript" class="btn-secondary btn-xs">Transcript JSON</a>
+                </div>
+            </div>
+            <p class="stat" style="margin-bottom: 0.85rem;">
                 {{ analysis_summary.scene_count }} scenes · {{ analysis_summary.frame_count }} representative frames ·
                 {{ analysis_summary.speech_segment_count }} speech segments
                 {% if analysis_summary.detected_languages %}
                 ({{ analysis_summary.detected_languages | join(', ') }})
                 {% endif %}
-                · <a href="/api/job/{{ current_day }}/analysis" style="color: var(--accent);">Analysis JSON</a>
-                · <a href="/api/job/{{ current_day }}/transcript" style="color: var(--accent);">Transcript JSON</a>
             </p>
             {% if analysis_summary.quality_warnings %}
             <div class="warning-banner" style="margin-bottom: 1rem;">
@@ -321,10 +442,10 @@
             </div>
             {% endif %}
             {% if contact_sheet_indices %}
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem;">
+            <div class="storyboard-grid">
                 {% for idx in contact_sheet_indices %}
                 <div>
-                    <img src="/api/job/{{ current_day }}/contact-sheet/{{ idx }}" alt="Contact sheet {{ idx }}" style="width: 100%; border-radius: 8px; border: 1px solid var(--border);">
+                    <img src="/api/job/{{ current_day }}/contact-sheet/{{ idx }}" alt="Contact sheet {{ idx }}" class="storyboard-img lightbox-trigger" data-title="Storyboard Contact Sheet #{{ idx }} — {{ current_day }}">
                 </div>
                 {% endfor %}
             </div>
@@ -332,14 +453,19 @@
         </section>
         {% endif %}
 
-        <!-- Chronological Source Manifest -->
+        <!-- Searchable Chronological Source Manifest -->
         {% if ingested_clips %}
-        <section class="card" style="margin-bottom: 2rem;">
-            <h2>Chronological Source Manifest — {{ current_day }}</h2>
-            {% if manifest_path %}
-            <p class="stat" style="margin-bottom: 0.5rem;">Manifest: <code>{{ manifest_path }}</code> · <a href="/api/job/{{ current_day }}/manifest" style="color: var(--accent);">View JSON</a></p>
-            {% endif %}
-            <table class="jobs-table">
+        <section class="card" style="margin-bottom: 1.75rem;" data-section="media">
+            <div class="table-toolbar">
+                <h2>Chronological Source Manifest — {{ current_day }}</h2>
+                <div style="display:flex; gap:0.6rem; align-items:center;">
+                    <input type="search" id="clip-search-input" class="text-input search-input" placeholder="Filter clips by name or profile...">
+                    {% if manifest_path %}
+                    <a href="/api/job/{{ current_day }}/manifest" class="btn-secondary btn-xs">View JSON</a>
+                    {% endif %}
+                </div>
+            </div>
+            <table class="jobs-table" id="manifest-table">
                 <thead>
                     <tr>
                         <th>Order</th>
@@ -360,7 +486,7 @@
                         <td>{{ clip.original_filename }}</td>
                         <td>{{ "%.1f" | format(clip.duration_seconds) }}s</td>
                         <td>{{ clip.resolution }} @ {{ "%.0f" | format(clip.fps) }}fps ({{ clip.codec }})</td>
-                        <td>{{ clip.metadata.get('bit_depth', 8) }}-bit {{ clip.metadata.get('color_profile', 'unknown') }}</td>
+                        <td><span class="state-badge">{{ clip.metadata.get('bit_depth', 8) }}-bit {{ clip.metadata.get('color_profile', 'unknown') }}</span></td>
                         <td>{{ clip.recording_timestamp[:19] if clip.recording_timestamp else clip.metadata.get('order_source', '—') }}</td>
                         <td><code>{{ clip.sha256[:12] }}</code></td>
                     </tr>
@@ -372,7 +498,7 @@
 
         <!-- Tracked Files for Current Day -->
         {% if tracked_files %}
-        <section class="card" style="margin-bottom: 2rem;">
+        <section class="card" style="margin-bottom: 1.75rem;" data-section="media">
             <h2>Detected Footage — {{ current_day }}</h2>
             <table class="jobs-table">
                 <thead>
@@ -397,9 +523,9 @@
         </section>
         {% endif %}
 
-        <!-- Job History -->
+        <!-- Clickable Production History -->
         {% if jobs %}
-        <section class="card">
+        <section class="card" style="margin-bottom: 1.75rem;" data-section="all">
             <h2>Production History</h2>
             <table class="jobs-table">
                 <thead>
@@ -410,17 +536,19 @@
                         <th>Duration</th>
                         <th>Daily Note</th>
                         <th>Updated</th>
+                        <th>Inspect</th>
                     </tr>
                 </thead>
                 <tbody>
                     {% for job in jobs %}
-                    <tr class="{{ 'active-row' if active_job and job.day_id == active_job.day_id else '' }}">
+                    <tr class="{{ 'active-row' if display_job and job.day_id == display_job.day_id else '' }}">
                         <td><strong>{{ job.day_id }}</strong></td>
                         <td><span class="state-badge state-{{ job.state | lower }}">{{ job.state }}</span></td>
                         <td>{{ job.clip_count }}</td>
                         <td>{{ "%.0f" | format(job.total_duration) }}s</td>
-                        <td>{{ (job.creative_note[:50] + '...') if job.creative_note and job.creative_note|length > 50 else (job.creative_note or '—') }}</td>
+                        <td>{{ (job.creative_note[:45] + '...') if job.creative_note and job.creative_note|length > 45 else (job.creative_note or '—') }}</td>
                         <td>{{ job.updated_at[:19] }}</td>
+                        <td><a href="/?day={{ job.day_id }}" class="btn-secondary btn-xs">Open</a></td>
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -428,18 +556,20 @@
         </section>
         {% endif %}
 
-        <!-- Discord Mobile & Desktop Alerts -->
-        <section class="card" style="margin-top: 2rem;">
-            <h2>Discord Notifications</h2>
+        <!-- Interactive Discord Mobile & Desktop Alerts + Live Logs -->
+        <section class="card" style="margin-bottom: 1.75rem;" data-section="system">
+            <div class="table-toolbar">
+                <h2>Discord Notifications</h2>
+                <span class="pill {{ 'pill-ok' if discord_configured else 'pill-warn' }}" id="discord-pill">
+                    {{ 'Connected' if discord_configured else 'Not Configured' }}
+                </span>
+            </div>
             {% if discord_configured %}
             <p class="stat" style="margin-bottom: 0.75rem;">
-                Status: <strong style="color: var(--success);">Connected</strong> · <code>{{ discord_masked }}</code>
+                Webhook: <code id="discord-masked-text">{{ discord_masked }}</code>
             </p>
             <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1rem;">
-                <form method="post" action="/discord/configure">
-                    <input type="hidden" name="action" value="test">
-                    <button type="submit" class="btn-secondary">Send Test Discord Alert</button>
-                </form>
+                <button type="button" id="btn-test-discord" class="btn-secondary">Send Test Discord Alert</button>
                 <form method="post" action="/discord/configure">
                     <input type="hidden" name="action" value="clear">
                     <button type="submit" class="btn-secondary">Disconnect Webhook</button>
@@ -450,11 +580,12 @@
                 Receive 4K completion, QC failure, Claude quota pause, and SSD disconnect alerts on your phone via Discord Webhook.
             </p>
             {% endif %}
-            <form method="post" action="/discord/configure" class="inline-form">
+            <form id="discord-config-form" method="post" action="/discord/configure" class="inline-form">
                 <input type="hidden" name="action" value="save">
                 <input
                     type="password"
                     name="webhook_url"
+                    id="discord-webhook-input"
                     placeholder="https://discord.com/api/webhooks/..."
                     class="text-input"
                     required
@@ -462,7 +593,31 @@
                 <button type="submit" class="btn-submit">{{ 'Update Webhook' if discord_configured else 'Save Discord Webhook' }}</button>
             </form>
         </section>
+
+        <!-- Live System Log Tail -->
+        <section class="card" data-section="system">
+            <div class="table-toolbar">
+                <h2>Live Engine Logs</h2>
+                <button type="button" id="btn-load-logs" class="btn-secondary btn-xs">Refresh Logs</button>
+            </div>
+            <pre id="live-log-box" class="code-drawer">Click "Refresh Logs" or switch to Alerts &amp; Logs to load recent activity.</pre>
+        </section>
     </main>
+
+    <!-- Full-Screen Lightbox Modal for Storyboards & Thumbnails -->
+    <div id="lightbox-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+        <div class="modal-content">
+            <img id="lightbox-img" src="" alt="Preview">
+            <div class="modal-bar">
+                <span id="lightbox-title" class="stat"></span>
+                <button type="button" id="lightbox-prev" class="btn-secondary btn-xs">← Prev</button>
+                <button type="button" id="lightbox-next" class="btn-secondary btn-xs">Next →</button>
+                <button type="button" id="lightbox-close" class="btn-submit" style="padding:0.35rem 0.9rem;">Close (Esc)</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
     <footer>
         <p>REVX Studio v0.1.0 · REVX NOMAD · Local-first autonomous production</p>

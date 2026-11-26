@@ -320,3 +320,72 @@ class TestDashboardRoutes:
         page = svc_client.get("/")
         assert "Claude Edit Plan" in page.text
         assert "Climbing the foggy switchbacks" in page.text
+
+    def test_interactive_pipeline_day_select_preview_timeline_and_logs(self, db, ssd_manager, tmp_path, monkeypatch):
+        import json
+
+        import revx.api.dashboard as dash_mod
+
+        fake_log_dir = tmp_path / "logs"
+        fake_log_dir.mkdir()
+        (fake_log_dir / "revx_studio.log").write_text(
+            "2026-11-26 INFO Starting REVX\n"
+            "2026-11-26 INFO Posted to https://discord.com/api/webhooks/123/SUPERSECRET_TOKEN\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(dash_mod, "LOG_DIR", fake_log_dir)
+
+        day_id = db.create_job()
+        db.update_job_state(day_id, JobState.READY_FOR_REVIEW)
+
+        preview_mp4 = tmp_path / "preview.mp4"
+        generate_test_clip(preview_mp4, duration=1.0, resolution="320x240")
+        timeline_json = tmp_path / "timeline.json"
+        timeline_json.write_text(json.dumps({"day_id": day_id, "segments": []}), encoding="utf-8")
+        render_rep = tmp_path / "render.json"
+        render_rep.write_text(
+            json.dumps(
+                {
+                    "day_id": day_id,
+                    "final_video_path": str(preview_mp4),
+                    "preview_video_path": str(preview_mp4),
+                    "srt_path": str(tmp_path / "none.srt"),
+                    "thumbnail_path": str(tmp_path / "none.jpg"),
+                    "encoder_used": "h264_videotoolbox",
+                    "duration_seconds": 1.0,
+                    "resolution": "320x240",
+                    "fps": 30.0,
+                    "file_size_bytes": preview_mp4.stat().st_size,
+                }
+            ),
+            encoding="utf-8",
+        )
+        db.update_job_metadata(
+            day_id,
+            {
+                "preview_video_path": str(preview_mp4),
+                "timeline_path": str(timeline_json),
+                "render_report_path": str(render_rep),
+            },
+        )
+
+        app = create_app(db=db, ssd_manager=ssd_manager)
+        c = TestClient(app)
+
+        status = c.get("/api/status").json()
+        assert len(status["pipeline_steps"]) == 8
+        assert status["pipeline_steps"][-1]["status"] == "done"
+
+        logs = c.get("/api/logs?lines=20").json()["lines"]
+        assert len(logs) == 2
+        assert "SUPERSECRET_TOKEN" not in logs[1]
+        assert "<REDACTED>" in logs[1]
+
+        assert c.get(f"/api/job/{day_id}/preview-video").headers["content-type"] == "video/mp4"
+        assert c.get(f"/api/job/{day_id}/timeline").json()["day_id"] == day_id
+
+        html = c.get(f"/?day={day_id}").text
+        assert "Autonomous Pipeline Progress" in html
+        assert "All Workspace" in html
+        assert "1080p Review Preview Player" in html
+        assert "Live Engine Logs" in html

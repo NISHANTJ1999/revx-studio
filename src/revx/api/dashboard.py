@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from revx.constants import JobState
+from revx.constants import LOG_DIR, JobState
 from revx.models import SSDStatus
 from revx.notifications import (
     clear_discord_webhook_url,
@@ -80,8 +80,8 @@ def create_app(
         }
 
     @app.get("/", response_class=HTMLResponse)
-    async def dashboard(request: Request):
-        """Main dashboard page."""
+    async def dashboard(request: Request, day: Optional[str] = None):
+        """Main dashboard page (optionally viewing a specific DAY_NNN)."""
         ssd_status, ssd_info = ssd_manager.get_status()
         storage = ssd_manager.check_storage()
         incoming_count = _count_incoming()
@@ -90,6 +90,7 @@ def create_app(
         active_job = db.get_active_job()
         latest_job = db.get_latest_job()
         recovery_files = db.get_recovery_files()
+        selected_job = db.get_job(day) if day else None
 
         current_day = "No active job"
         production_state = "IDLE"
@@ -102,12 +103,15 @@ def create_app(
         analysis_summary: Optional[dict] = None
         contact_sheet_indices: list[int] = []
         edit_plan: Optional[dict] = None
+        timeline_data: Optional[dict] = None
         render_report: Optional[dict] = None
         has_thumbnail = False
+        has_preview_video = False
         qc_report: Optional[dict] = None
         retry_count = 0
+        meta: dict = {}
 
-        display_job = active_job or latest_job
+        display_job = selected_job or active_job or latest_job
         if display_job:
             current_day = display_job["day_id"]
             production_state = display_job["state"]
@@ -128,11 +132,16 @@ def create_app(
             plan_path = meta.get("edit_plan_path")
             if plan_path and Path(plan_path).exists():
                 edit_plan = json.loads(Path(plan_path).read_text(encoding="utf-8"))
+            timeline_path = meta.get("timeline_path")
+            if timeline_path and Path(timeline_path).exists():
+                timeline_data = json.loads(Path(timeline_path).read_text(encoding="utf-8"))
             report_path = meta.get("render_report_path")
             if report_path and Path(report_path).exists():
                 render_report = json.loads(Path(report_path).read_text(encoding="utf-8"))
                 thumb_p = render_report.get("thumbnail_path")
                 has_thumbnail = bool(thumb_p and Path(thumb_p).exists())
+                preview_p = render_report.get("preview_video_path")
+                has_preview_video = bool(preview_p and Path(preview_p).exists())
             qc_path = meta.get("qc_report_path")
             if qc_path and Path(qc_path).exists():
                 qc_report = json.loads(Path(qc_path).read_text(encoding="utf-8"))
@@ -147,17 +156,28 @@ def create_app(
             and active_job["state"] in JobState.OPEN_FOR_FOOTAGE_STATES
         )
 
+        ssd_total_num = float(storage["total_gb"] or 0.0)
+        ssd_free_num = float(storage["free_gb"] or 0.0)
+        ssd_used_pct = (
+            min(100, max(0, int(round(((ssd_total_num - ssd_free_num) / ssd_total_num) * 100))))
+            if ssd_total_num > 0
+            else 0
+        )
+        pipeline_steps = _compute_pipeline_steps(production_state, meta)
+
         return templates.TemplateResponse(
             request,
             "dashboard.html",
             {
                 "current_day": current_day,
+                "selected_day": day,
                 "ssd_configured": ssd_manager.is_configured,
                 "ssd_status": ssd_status.value,
                 "ssd_connected": ssd_status == SSDStatus.CONNECTED,
                 "ssd_volume_name": ssd_info.volume_name if ssd_info else "Not Connected",
                 "ssd_free_gb": f"{storage['free_gb']:.1f}",
                 "ssd_total_gb": f"{storage['total_gb']:.1f}",
+                "ssd_used_pct": ssd_used_pct,
                 "storage_status": storage["status"],
                 "storage_message": storage["message"],
                 "incoming_count": incoming_count,
@@ -167,6 +187,7 @@ def create_app(
                 "analysis_summary": analysis_summary,
                 "contact_sheet_indices": contact_sheet_indices,
                 "edit_plan": edit_plan,
+                "timeline_data": timeline_data,
                 "can_retry_plan": production_state
                 in (
                     JobState.ANALYZED,
@@ -175,6 +196,7 @@ def create_app(
                 ),
                 "render_report": render_report,
                 "has_thumbnail": has_thumbnail,
+                "has_preview_video": has_preview_video,
                 "can_render": edit_plan is not None
                 and production_state in (JobState.PLAN_READY, JobState.FAILED_RENDER),
                 "qc_report": qc_report,
@@ -193,10 +215,12 @@ def create_app(
                 "recovery_files": recovery_files,
                 "production_state": production_state,
                 "progress_msg": progress_msg,
+                "pipeline_steps": pipeline_steps,
                 "error_msg": error_msg,
                 "export_path": export_path,
                 "jobs": jobs,
                 "active_job": active_job,
+                "display_job": display_job,
                 "needs_note": needs_note,
                 "available_volumes": available_volumes,
                 "discord_configured": bool(discord_url),
@@ -292,6 +316,15 @@ def create_app(
             "active_job": active_job,
             "latest_job": latest_job,
             "discord_configured": bool(load_discord_webhook_url()),
+            "pipeline_steps": _compute_pipeline_steps(
+                (active_job or latest_job)["state"] if (active_job or latest_job) else "IDLE",
+                db.get_job_metadata((active_job or latest_job)["day_id"]) if (active_job or latest_job) else {},
+            ),
+            "progress_msg": _state_to_message(
+                (active_job or latest_job)["state"] if (active_job or latest_job) else "IDLE"
+            )
+            if (active_job or latest_job)
+            else "Waiting for footage in 01_INCOMING...",
         }
 
     @app.get("/api/jobs")
@@ -417,6 +450,38 @@ def create_app(
         if thumb_path and Path(thumb_path).exists():
             return FileResponse(path=str(thumb_path), media_type="image/jpeg")
         return JSONResponse({"error": "Thumbnail not generated yet"}, status_code=404)
+
+    @app.get("/api/job/{day_id}/preview-video")
+    async def api_job_preview_video(day_id: str):
+        """Stream the 1080p review preview MP4 with range support for in-browser playback."""
+        meta = db.get_job_metadata(day_id)
+        preview_path = meta.get("preview_video_path")
+        if preview_path and Path(preview_path).exists():
+            return FileResponse(path=str(preview_path), media_type="video/mp4")
+        return JSONResponse({"error": "1080p preview video not generated yet"}, status_code=404)
+
+    @app.get("/api/job/{day_id}/timeline")
+    async def api_job_timeline(day_id: str):
+        """Return resolved ExecutionTimeline JSON for interactive timeline scrubbing."""
+        meta = db.get_job_metadata(day_id)
+        tl_path = meta.get("timeline_path")
+        if tl_path and Path(tl_path).exists():
+            return json.loads(Path(tl_path).read_text(encoding="utf-8"))
+        return JSONResponse({"error": "Timeline not generated yet"}, status_code=404)
+
+    @app.get("/api/logs")
+    async def api_logs(lines: int = 80):
+        """Return recent redacted lines from REVX Studio's rotating log file."""
+        limit = max(10, min(300, lines))
+        log_file = LOG_DIR / "revx_studio.log"
+        if not log_file.exists():
+            return {"lines": []}
+        raw = log_file.read_text(encoding="utf-8", errors="replace").splitlines()[-limit:]
+        safe_lines = [
+            (line.split("webhooks/")[0] + "webhooks/<REDACTED>") if "webhooks/" in line else line
+            for line in raw
+        ]
+        return {"lines": safe_lines}
 
     @app.post("/job/{day_id}/render")
     async def trigger_job_render(day_id: str):
@@ -570,3 +635,96 @@ def _state_to_message(state: str) -> str:
         JobState.NEEDS_ATTENTION: "Needs attention. Check error banner or logs.",
     }
     return messages.get(state, state)
+
+
+def _compute_pipeline_steps(state: str, meta: dict) -> list[dict[str, str]]:
+    """Return ordered 8-stage pipeline statuses for UI progress rendering."""
+    steps = [
+        ("detect", "Detect"),
+        ("brief", "Brief"),
+        ("ingest", "Ingest"),
+        ("analyze", "Analyze"),
+        ("plan", "Claude AI"),
+        ("render", "Render 4K"),
+        ("qc", "QC Gate"),
+        ("ready", "Ready"),
+    ]
+    if state == "IDLE":
+        return [{"id": sid, "label": label, "status": "pending"} for sid, label in steps]
+
+    active_idx_map = {
+        JobState.FOOTAGE_DETECTED: 0,
+        JobState.WAITING_FOR_DAILY_NOTE: 1,
+        JobState.INGESTING: 2,
+        JobState.INGESTED: 2,
+        JobState.ANALYZING: 3,
+        JobState.ANALYZED: 3,
+        JobState.CLAUDE_PLANNING: 4,
+        JobState.VALIDATING_EDIT_PLAN: 4,
+        JobState.PLAN_READY: 4,
+        JobState.RENDERING: 5,
+        JobState.RENDERED: 5,
+        JobState.QUALITY_CHECK: 6,
+        JobState.READY_FOR_REVIEW: 7,
+    }
+    fail_idx_map = {
+        JobState.FAILED_INGEST: 2,
+        JobState.FAILED_ANALYSIS: 3,
+        JobState.FAILED_CLAUDE: 4,
+        JobState.WAITING_FOR_CLAUDE_USAGE: 4,
+        JobState.FAILED_RENDER: 5,
+        JobState.FAILED_QC: 6,
+    }
+
+    if state in fail_idx_map:
+        cur = fail_idx_map[state]
+        return [
+            {
+                "id": sid,
+                "label": label,
+                "status": "done" if i < cur else ("error" if i == cur else "pending"),
+            }
+            for i, (sid, label) in enumerate(steps)
+        ]
+
+    if state in (JobState.PAUSED_SSD_DISCONNECTED, JobState.NEEDS_ATTENTION):
+        done_until = 1
+        if meta.get("qc_report_path"):
+            done_until = 6
+        elif meta.get("render_report_path"):
+            done_until = 5
+        elif meta.get("edit_plan_path"):
+            done_until = 4
+        elif meta.get("analysis_summary_path"):
+            done_until = 3
+        elif meta.get("manifest_path"):
+            done_until = 2
+        return [
+            {
+                "id": sid,
+                "label": label,
+                "status": "done" if i < done_until else ("error" if i == done_until else "pending"),
+            }
+            for i, (sid, label) in enumerate(steps)
+        ]
+
+    cur = active_idx_map.get(state, 0)
+    completed_state = state in (
+        JobState.INGESTED,
+        JobState.ANALYZED,
+        JobState.PLAN_READY,
+        JobState.RENDERED,
+        JobState.READY_FOR_REVIEW,
+    )
+    return [
+        {
+            "id": sid,
+            "label": label,
+            "status": (
+                "done"
+                if (i < cur or (i == cur and completed_state))
+                else ("active" if i == cur else "pending")
+            ),
+        }
+        for i, (sid, label) in enumerate(steps)
+    ]
