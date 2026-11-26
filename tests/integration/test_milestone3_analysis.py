@@ -129,6 +129,7 @@ class TestMilestone3LocalMediaIntelligence:
             auto_analyze=True,
             transcriber=transcriber,
             generate_proxies=True,
+            auto_plan=False,
         )
 
         incoming = ssd_manager.incoming_dir

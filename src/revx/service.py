@@ -16,6 +16,7 @@ import threading
 from pathlib import Path
 from typing import Callable, Optional
 
+from revx.agent.claude_editor import ClaudeEditor
 from revx.constants import (
     DEFAULT_STABILITY_CHECK_INTERVAL,
     DEFAULT_STABILITY_SECONDS,
@@ -24,7 +25,7 @@ from revx.constants import (
 from revx.ingestion import IngestionError, IngestionPipeline
 from revx.media.analyzer import AnalysisError, MediaAnalyzer
 from revx.media.transcriber import Transcriber
-from revx.models import AnalysisSummary, IncomingFile, SourceClip, SSDStatus
+from revx.models import AnalysisSummary, EditPlan, IncomingFile, SourceClip, SSDStatus
 from revx.storage.database import RevxDatabase
 from revx.storage.file_watcher import FootageWatcher
 from revx.storage.ssd_manager import SSDManager
@@ -46,6 +47,8 @@ class StudioService:
         auto_analyze: bool = True,
         transcriber: Optional[Transcriber] = None,
         generate_proxies: bool = True,
+        auto_plan: bool = True,
+        claude_editor: Optional[ClaudeEditor] = None,
     ):
         self.db = db
         self.ssd = ssd_manager
@@ -56,6 +59,8 @@ class StudioService:
         self.auto_analyze = auto_analyze
         self._transcriber = transcriber
         self._generate_proxies = generate_proxies
+        self.auto_plan = auto_plan
+        self._claude_editor = claude_editor
 
         self._lock = threading.RLock()
         self._watcher: Optional[FootageWatcher] = None
@@ -267,6 +272,8 @@ class StudioService:
                     self.run_ingestion(day_id)
                     if self.auto_analyze:
                         self.run_analysis(day_id)
+                        if self.auto_plan:
+                            self.run_planning(day_id)
 
             updated = self.db.get_job(day_id)
             assert updated is not None
@@ -277,6 +284,8 @@ class StudioService:
             self.run_ingestion(day_id)
             if self.auto_analyze:
                 self.run_analysis(day_id)
+                if self.auto_plan:
+                    self.run_planning(day_id)
         except Exception:
             logger.exception("Background pipeline failed for %s", day_id)
 
@@ -333,6 +342,18 @@ class StudioService:
                 generate_proxies=self._generate_proxies,
             )
             return analyzer.analyze_day(day_id)
+
+    def run_planning(self, day_id: str) -> EditPlan:
+        """Execute Milestone 4 Claude editorial planning for an analyzed day."""
+        with self._lock:
+            self.ssd.verify_ssd()
+            assert self.ssd.workspace_dir is not None
+            editor = self._claude_editor or ClaudeEditor(
+                db=self.db,
+                workspace_dir=self.ssd.workspace_dir,
+                assets_dir=self.ssd.assets_dir,
+            )
+            return editor.create_edit_plan(day_id)
 
     # ── Controlled Recovery for Late-Arriving Footage ─────────────
 

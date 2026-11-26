@@ -87,6 +87,9 @@ REVX_STUDIO/
 | `media/proxy_generator.py` | M3 | Compact 720p H.264 proxy clips (`h264_videotoolbox` / `libx264` fallback) |
 | `media/catalog.py` | M3 | Structured `media_catalog.json` builder & highlight uncertainty scoring |
 | `media/analyzer.py` | M3 | Idempotent `MediaAnalyzer` producing `analysis_summary.json` and workspace caches |
+| `config/loader.py` | M4 | Loads permanent YAML configs (`config/*.yaml`) with optional user overrides |
+| `agent/memory.py` | M4 | Summarized persistent editorial memory (`editorial_memory.json`) across 365 days |
+| `agent/claude_editor.py` | M4 | Invokes official `claude -p --output-format json --json-schema` CLI, enforces max 1 repair retry, saves validated `DAY_NNN_EDIT_PLAN.json` |
 | `notifications.py` | M7 | Native macOS `osascript` notifications |
 
 ## Production Job State Machine

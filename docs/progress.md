@@ -71,6 +71,31 @@
 
 ---
 
+## Milestone 4: Claude Code CLI Integration, Editorial Identity & Structured Edit Plans
+
+**Status**: Verified & Complete (2026-11-26)
+
+### What Was Built
+- **Permanent Channel & Editorial Configurations** (`config/*.yaml`, `src/revx/config/loader.py`):
+  - Created `channel_identity.yaml` (`REVX NOMAD`), `camera_profile.yaml`, `editing_rules.yaml`, `audio_rules.yaml`, `color_profile.yaml`, and `export_profile.yaml`.
+- **Summarized Editorial Memory** (`src/revx/agent/memory.py`):
+  - `EditorialMemoryManager` maintains rolling hook history (`MAX_HOOK_HISTORY=14`), approved music styles, color/audio baselines, and user corrections in `editorial_memory.json` without storing unbounded conversation logs.
+- **Official Claude Code CLI Planner** (`src/revx/agent/claude_editor.py`, `src/revx/models.py`):
+  - Invokes the official `claude` binary (`-p`, `--output-format json`, `--json-schema`, `--tools Read`, `--allowedTools Read`, `--permission-mode dontAsk`, `--no-session-persistence`, `--strict-mcp-config`) without `--bare` or `ANTHROPIC_API_KEY`.
+  - Validates structured `EditPlan` (`DAY_NNN_EDIT_PLAN.json`) via Pydantic + manifest/chronology checks (`source_order[i] <= source_order[i+1]`, ascending intra-clip timestamps, earliest opening footage, safe strings, approved local music assets).
+  - Handles auth errors (`401` → `FAILED_CLAUDE`), usage/rate limits (`429` → `WAITING_FOR_CLAUDE_USAGE` preserving M1–M3 work), idempotent plan caching, and at most 1 automated plan-repair request.
+- **Service & Dashboard Wiring** (`src/revx/service.py`, `src/revx/api/dashboard.py`, `src/revx/dashboard/templates/dashboard.html`):
+  - Automated `ANALYZED -> CLAUDE_PLANNING -> VALIDATING_EDIT_PLAN -> PLAN_READY` pipeline and dashboard plan viewer (`GET /api/job/{day_id}/edit-plan`, `POST /job/{day_id}/plan` resume action).
+
+### Verification Evidence (Observed)
+- `ruff check src tests`: **All checks passed** (0 errors).
+- `pytest -v --tb=short`: **131 passed in 7.06s**, including [test_claude_editor.py](file:///Users/nishantjambhulkar/code/revx-studio/tests/unit/test_claude_editor.py), [test_milestone4_planning.py](file:///Users/nishantjambhulkar/code/revx-studio/tests/integration/test_milestone4_planning.py), and dashboard edit-plan tests in [test_dashboard.py](file:///Users/nishantjambhulkar/code/revx-studio/tests/unit/test_dashboard.py).
+
+### Next Step
+- **Milestone 5**: Dedicated chronological & asset-integrity edit-plan validator (`src/revx/agent/plan_validator.py`) with exhaustive timeline overlap, duration budget, frame-rate retiming eligibility, and repair-feedback diagnostics before rendering.
+
+---
+
 ## Milestone 2: Automatic Ingestion, Metadata Extraction, Source Manifest & Chronological Sorting
 
 **Status**: Verified & Complete (2026-11-26)

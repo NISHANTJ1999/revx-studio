@@ -1,0 +1,11 @@
+input_profile: "d_log_m"
+output_color_space: "rec709"
+dji_lut_filename: "DJI_Osmo_Action4_DLogM_to_Rec709.cube"
+skip_lut_if_already_rec709: true
+conservative_adjustments:
+  exposure_bias_range: [-0.4, 0.4]
+  contrast_range: [0.95, 1.12]
+  saturation_range: [0.95, 1.12]
+  shadow_lift_range: [-0.08, 0.08]
+  highlight_rolloff_range: [-0.1, 0.05]
+avoid_aggressive_creative_luts: true

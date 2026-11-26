@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional
 
@@ -93,6 +94,7 @@ def create_app(
         manifest_path: Optional[str] = None
         analysis_summary: Optional[dict] = None
         contact_sheet_indices: list[int] = []
+        edit_plan: Optional[dict] = None
 
         display_job = active_job or latest_job
         if display_job:
@@ -111,6 +113,9 @@ def create_app(
                 contact_sheet_indices = list(
                     range(1, len(analysis_summary.get("contact_sheets", [])) + 1)
                 )
+            plan_path = meta.get("edit_plan_path")
+            if plan_path and Path(plan_path).exists():
+                edit_plan = json.loads(Path(plan_path).read_text(encoding="utf-8"))
 
         available_volumes = (
             ssd_manager.list_external_volumes() if not ssd_manager.is_configured else []
@@ -140,6 +145,13 @@ def create_app(
                 "manifest_path": manifest_path,
                 "analysis_summary": analysis_summary,
                 "contact_sheet_indices": contact_sheet_indices,
+                "edit_plan": edit_plan,
+                "can_retry_plan": production_state
+                in (
+                    JobState.ANALYZED,
+                    JobState.FAILED_CLAUDE,
+                    JobState.WAITING_FOR_CLAUDE_USAGE,
+                ),
                 "recovery_files": recovery_files,
                 "production_state": production_state,
                 "progress_msg": progress_msg,
@@ -316,6 +328,28 @@ def create_app(
             return JSONResponse({"error": "Contact sheet not found"}, status_code=404)
         return FileResponse(path=str(sheet_path), media_type="image/jpeg")
 
+    @app.get("/api/job/{day_id}/edit-plan")
+    async def api_job_edit_plan(day_id: str):
+        """Return the validated DAY_NNN_EDIT_PLAN.json for day_id."""
+        meta = db.get_job_metadata(day_id)
+        plan_path = meta.get("edit_plan_path")
+        if plan_path and Path(plan_path).exists():
+            return json.loads(Path(plan_path).read_text(encoding="utf-8"))
+        return JSONResponse({"error": "Edit plan not generated yet"}, status_code=404)
+
+    @app.post("/job/{day_id}/plan")
+    async def trigger_job_plan(day_id: str):
+        """Trigger or resume Claude edit-plan generation without re-ingesting."""
+        if service is not None:
+            def _run() -> None:
+                try:
+                    service.run_planning(day_id)
+                except Exception:
+                    logger.exception("Manual plan retry failed for %s", day_id)
+
+            threading.Thread(target=_run, daemon=True, name=f"plan-{day_id}").start()
+        return RedirectResponse(url="/", status_code=303)
+
     @app.get("/api/volumes")
     async def api_volumes():
         """List available external volumes detected via diskutil."""
@@ -347,6 +381,9 @@ def _state_to_message(state: str) -> str:
         JobState.INGESTED: "Footage ingested and chronological manifest verified.",
         JobState.ANALYZING: "Analyzing scenes, quality, frames, and local Whisper transcripts...",
         JobState.ANALYZED: "Local media analysis & storyboard complete — ready for Claude.",
+        JobState.CLAUDE_PLANNING: "Claude Code CLI is crafting the chronological edit plan...",
+        JobState.VALIDATING_EDIT_PLAN: "Validating chronological edit plan and safety constraints...",
+        JobState.PLAN_READY: "Validated edit plan ready — awaiting FFmpeg rendering.",
         JobState.CLAUDE_PLANNING: "Claude is crafting the edit plan...",
         JobState.VALIDATING_EDIT_PLAN: "Validating chronological edit plan...",
         JobState.RENDERING: "Rendering your vlog in 4K...",

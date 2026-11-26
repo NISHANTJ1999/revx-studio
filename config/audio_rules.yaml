@@ -1,0 +1,12 @@
+priorities:
+  - spoken_dialogue
+  - motorcycle_engine_and_ambient
+  - environmental_sounds
+  - background_music
+preserve_natural_engine_audio: true
+never_mute_engine_without_reason: true
+target_integrated_lufs: -14.0
+target_true_peak_db: -1.0
+dialogue_duck_music_db: -14.0
+ambient_music_level_db: -18.0
+use_only_local_approved_music: true

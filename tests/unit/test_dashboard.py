@@ -212,6 +212,7 @@ class TestDashboardRoutes:
             auto_analyze=True,
             transcriber=Transcriber(backend=_MiniWhisper()),
             generate_proxies=False,
+            auto_plan=False,
         )
         app = create_app(db=db, ssd_manager=ssd_manager, service=service)
         svc_client = TestClient(app)
@@ -237,3 +238,83 @@ class TestDashboardRoutes:
         page = svc_client.get("/")
         assert "Local Media Intelligence" in page.text
         assert f"/api/job/{day_id}/contact-sheet/1" in page.text
+        assert "Generate / Resume Claude Edit Plan" in page.text
+
+    def test_dashboard_serves_edit_plan_and_manual_plan_trigger(self, db, ssd_manager):
+        import json
+        import subprocess
+
+        from revx.agent.claude_editor import ClaudeEditor
+        from revx.agent.memory import EditorialMemoryManager
+
+        class _MiniWhisper:
+            def transcribe_wav(self, wav_path, clip_id):
+                return "en", []
+
+        def _fake_cli(cmd):
+            plan = {
+                "day_id": "DAY_001",
+                "story_summary": "Quick loop through foggy ridge.",
+                "main_highlight": "Climbing the foggy switchbacks",
+                "opening_hook_style": "ambient_engine_cold_open",
+                "target_duration": 1.2,
+                "timeline_fps": 30.0,
+                "resolution": "3840x2160",
+                "source_manifest_version": 1,
+                "segment_sequence": [
+                    {
+                        "source_clip_id": "DAY_001_CLIP_001",
+                        "source_order": 1,
+                        "start_time": 0.0,
+                        "end_time": 1.2,
+                        "storytelling_role": "opening",
+                        "transition_type": "cut",
+                        "playback_speed": 1.0,
+                        "audio_treatment": "keep_engine",
+                    }
+                ],
+                "music_selection": {"enabled": False, "style_notes": "Natural sound", "cues": []},
+                "subtitle_configuration": {"enabled": True, "burn_in_dialogue": True, "languages": ["en"], "font_size": 38},
+                "color_configuration": {"apply_dlog_m_lut": True, "exposure_bias": 0.0, "contrast": 1.03, "saturation": 1.04, "shadow_lift": 0.0, "highlight_rolloff": 0.0},
+                "title_configuration": {"opening_title": "Foggy Ridge", "show_day_badge": True, "display_seconds": 3.0},
+                "ending_configuration": {"closing_caption": "See you tomorrow", "fade_out_seconds": 1.5},
+            }
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout=json.dumps({"type": "result", "is_error": False, "structured_output": plan}), stderr=""
+            )
+
+        editor = ClaudeEditor(
+            db=db,
+            workspace_dir=ssd_manager.workspace_dir,
+            assets_dir=ssd_manager.assets_dir,
+            memory_manager=EditorialMemoryManager(ssd_manager.workspace_dir / "mem.json"),
+            cli_runner=_fake_cli,
+            claude_bin="/usr/local/bin/claude",
+        )
+        service = StudioService(
+            db=db,
+            ssd_manager=ssd_manager,
+            auto_analyze=True,
+            transcriber=Transcriber(backend=_MiniWhisper()),
+            generate_proxies=False,
+            auto_plan=False,
+            claude_editor=editor,
+        )
+        app = create_app(db=db, ssd_manager=ssd_manager, service=service)
+        svc_client = TestClient(app)
+
+        clip_path = ssd_manager.incoming_dir / "DJI_20261126093000_0001_D.MP4"
+        generate_test_clip(clip_path, duration=1.5, resolution="320x240")
+        day_id = service.handle_incoming_file(
+            IncomingFile(filename=clip_path.name, filepath=clip_path, size_bytes=clip_path.stat().st_size, is_stable=True)
+        )
+        service.submit_daily_note(day_id, "Foggy ride", run_async=False, auto_ingest=True)
+        service.run_planning(day_id)
+
+        plan_resp = svc_client.get(f"/api/job/{day_id}/edit-plan")
+        assert plan_resp.status_code == 200
+        assert plan_resp.json()["main_highlight"] == "Climbing the foggy switchbacks"
+
+        page = svc_client.get("/")
+        assert "Claude Edit Plan" in page.text
+        assert "Climbing the foggy switchbacks" in page.text

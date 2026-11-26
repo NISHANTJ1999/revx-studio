@@ -1,0 +1,12 @@
+resolution: "3840x2160"
+aspect_ratio: "16:9"
+fps: 30.0
+container: "mp4"
+video_codec: "h264"
+prefer_videotoolbox: true
+audio_codec: "aac"
+audio_sample_rate: 48000
+audio_bitrate: "256k"
+color_space: "bt709"
+preview_resolution: "1920x1080"
+auto_publish: false

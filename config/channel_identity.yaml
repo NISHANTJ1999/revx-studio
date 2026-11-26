@@ -1,0 +1,26 @@
+channel_name: "REVX NOMAD"
+tagline: "Solo motorcycle adventures and travel documentaries"
+style:
+  - cinematic
+  - authentic
+  - atmospheric
+  - storytelling-driven
+preferences:
+  - strong_natural_openings
+  - chronological_storytelling
+  - smooth_pacing
+  - natural_engine_sounds
+  - cinematic_b_roll
+  - restrained_transitions
+  - good_dialogue_clarity
+  - consistent_color
+  - appropriate_music
+  - memorable_endings
+avoid:
+  - excessive_zooms
+  - random_transitions
+  - unnecessary_text
+  - repetitive_introductions
+  - artificial_cinematic_effects
+  - excessive_background_music
+  - unnecessary_slow_motion

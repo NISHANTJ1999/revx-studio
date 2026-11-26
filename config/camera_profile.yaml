@@ -1,0 +1,14 @@
+camera_model: "DJI Osmo Action 4"
+expected_resolution: "3840x2160"
+default_color_profile: "d_log_m"
+bit_depth: 10
+supported_frame_rates:
+  - 24.0
+  - 29.97
+  - 30.0
+  - 50.0
+  - 59.94
+  - 60.0
+  - 120.0
+slow_motion_min_source_fps: 50.0
+audio_sample_rate: 48000

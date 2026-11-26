@@ -1,0 +1,20 @@
+chronological_order_required: true
+allow_flashbacks: false
+allow_flashforwards: false
+highlight_in_chronological_position: true
+opening_must_use_earliest_footage: true
+default_target_duration_seconds: 480
+min_target_duration_seconds: 90
+max_target_duration_seconds: 1200
+min_segment_duration_seconds: 1.5
+max_segment_duration_seconds: 45.0
+allowed_transitions:
+  - cut
+  - crossfade
+  - dip_to_black
+preferred_transition: "cut"
+max_crossfade_duration_seconds: 0.75
+allowed_playback_speeds:
+  min: 0.4
+  max: 2.0
+  slow_motion_default: 0.5

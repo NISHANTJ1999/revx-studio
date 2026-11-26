@@ -46,7 +46,7 @@
                 <p class="stat">files in 01_INCOMING</p>
             </div>
 
-            <div class="card {{ 'card-ok' if production_state in ('READY_FOR_REVIEW', 'INGESTED', 'ANALYZED') else '' }}">
+            <div class="card {{ 'card-ok' if production_state in ('READY_FOR_REVIEW', 'INGESTED', 'ANALYZED', 'PLAN_READY') else '' }}">
                 <h3>Production Stage</h3>
                 <div class="production-state">{{ progress_msg }}</div>
             </div>
@@ -175,6 +175,57 @@
                         Submit Daily Brief
                     </button>
                 </div>
+            </form>
+        </section>
+        {% endif %}
+
+        <!-- Claude Editorial Plan -->
+        {% if edit_plan %}
+        <section class="card card-ok" style="margin-bottom: 2rem;">
+            <h2>Claude Edit Plan — {{ current_day }}</h2>
+            <p style="margin-bottom: 0.5rem;"><strong>Story:</strong> {{ edit_plan.story_summary }}</p>
+            <p class="stat" style="margin-bottom: 0.75rem;">
+                <strong>Highlight:</strong> {{ edit_plan.main_highlight }} ·
+                Target: {{ "%.0f" | format(edit_plan.target_duration) }}s @ {{ edit_plan.resolution }} {{ edit_plan.timeline_fps }}fps ·
+                <a href="/api/job/{{ current_day }}/edit-plan" style="color: var(--accent);">View Plan JSON</a>
+            </p>
+            <table class="jobs-table">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Clip ID</th>
+                        <th>Order</th>
+                        <th>In → Out</th>
+                        <th>Role</th>
+                        <th>Speed</th>
+                        <th>Transition</th>
+                        <th>Audio</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for seg in edit_plan.segment_sequence %}
+                    <tr>
+                        <td>{{ loop.index }}</td>
+                        <td><code>{{ seg.source_clip_id }}</code></td>
+                        <td>#{{ seg.source_order }}</td>
+                        <td>{{ "%.1f" | format(seg.start_time) }}s → {{ "%.1f" | format(seg.end_time) }}s</td>
+                        <td><span class="state-badge">{{ seg.storytelling_role }}</span></td>
+                        <td>{{ seg.playback_speed }}x</td>
+                        <td>{{ seg.transition_type }}</td>
+                        <td>{{ seg.audio_treatment }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </section>
+        {% elif can_retry_plan %}
+        <section class="card card-highlight" style="margin-bottom: 2rem;">
+            <h2>Claude Creative Planning — {{ current_day }}</h2>
+            <p class="stat" style="margin-bottom: 1rem;">
+                Local analysis is complete and cached. Run or resume Claude edit planning without re-ingesting footage.
+            </p>
+            <form method="post" action="/job/{{ current_day }}/plan">
+                <button type="submit" class="btn-submit">Generate / Resume Claude Edit Plan</button>
             </form>
         </section>
         {% endif %}
