@@ -5,7 +5,7 @@
 | Milestone | Scope | Status |
 |---|---|---|
 | **Milestone 1** | Project foundation, SSD detection & verification, folder structure, SQLite schema, file watcher, local dashboard, CLI lifecycle (`start`/`stop`/`status`/`diag`), Milestone 1 unit + integration tests | **Completed & Verified** |
-| **Milestone 2** | Full automatic ingestion trigger on daily brief freeze, FFprobe metadata enrichment, immutable `source_manifest.json`, chronological sorting, recovery workflow for late files | **Core modules (`ffprobe.py`, `ingestion.py`) tested; full auto-trigger wiring next** |
+| **Milestone 2** | Full automatic ingestion trigger on daily brief freeze, FFprobe metadata enrichment (color profile, bit depth, audio channels/sample rate, DJI Action 4 filenames), immutable `DAY_NNN_source_manifest.json`, timezone-safe chronological sorting, controlled recovery workflow for late files | **Completed & Verified** |
 | **Milestone 3** | PySceneDetect scene boundaries, adaptive representative frames + contact sheets with clip/time burn-in, OpenCV blur/exposure scoring, audio extraction, local Whisper transcription (`transcript.json` + `.srt`), `720p`/`1080p` proxies | Pending |
 | **Milestone 4** | `agent/claude_editor.py` via official `claude -p --json-schema` CLI, persistent channel & editorial memory YAML configs, voice note Whisper transcription, structured `DAY_NNN_EDIT_PLAN.json` | Pending |
 | **Milestone 5** | Chronological order validator (`source_order[i] <= source_order[i+1]`, ascending intra-clip timestamps), single automated repair retry, asset & path safety checks | Pending |

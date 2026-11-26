@@ -9,6 +9,9 @@ from fastapi.testclient import TestClient
 
 from revx.api.dashboard import create_app
 from revx.constants import JobState
+from revx.models import IncomingFile
+from revx.service import StudioService
+from tests.fixtures.generate_media import generate_test_clip
 
 
 @pytest.fixture
@@ -102,3 +105,88 @@ class TestDashboardRoutes:
         )
         assert resp.status_code == 400
         assert resp.json()["status"] == "error"
+
+    def test_submit_note_with_service_triggers_ingestion_and_manifest(self, db, ssd_manager):
+        service = StudioService(db=db, ssd_manager=ssd_manager)
+        app = create_app(db=db, ssd_manager=ssd_manager, service=service)
+        svc_client = TestClient(app)
+
+        clip_path = ssd_manager.incoming_dir / "DJI_20261126083000_0001_D.MP4"
+        generate_test_clip(clip_path, duration=1.0, resolution="320x240")
+        day_id = service.handle_incoming_file(
+            IncomingFile(
+                filename=clip_path.name,
+                filepath=clip_path,
+                size_bytes=clip_path.stat().st_size,
+                is_stable=True,
+            )
+        )
+        assert day_id == "DAY_001"
+
+        resp = svc_client.post(
+            "/submit-note",
+            data={"creative_note": "Morning ride through fog."},
+            follow_redirects=False,
+        )
+        assert resp.status_code == 303
+
+        # Poll briefly for background ingestion thread
+        import time
+        deadline = time.monotonic() + 10.0
+        job = db.get_job(day_id)
+        while time.monotonic() < deadline and job["state"] != JobState.INGESTED:
+            time.sleep(0.1)
+            job = db.get_job(day_id)
+
+        assert job["state"] == JobState.INGESTED
+        manifest_resp = svc_client.get(f"/api/job/{day_id}/manifest")
+        assert manifest_resp.status_code == 200
+        manifest = manifest_resp.json()
+        assert manifest["day_id"] == day_id
+        assert manifest["source_count"] == 1
+        assert manifest["clips"][0]["clip_id"] == "DAY_001_CLIP_001"
+
+        # Dashboard renders the source manifest table
+        page = svc_client.get("/")
+        assert "Chronological Source Manifest" in page.text
+        assert "DAY_001_CLIP_001" in page.text
+
+    def test_recovery_routes_assign_and_dismiss(self, db, ssd_manager):
+        service = StudioService(db=db, ssd_manager=ssd_manager)
+        app = create_app(db=db, ssd_manager=ssd_manager, service=service)
+        svc_client = TestClient(app)
+
+        day1 = db.create_job()
+        db.update_job_state(day1, JobState.INGESTED)
+
+        late1 = ssd_manager.incoming_dir / "DJI_0101.MP4"
+        late2 = ssd_manager.incoming_dir / "DJI_0102.MP4"
+        generate_test_clip(late1, duration=1.0, resolution="320x240")
+        generate_test_clip(late2, duration=1.0, resolution="320x240")
+
+        for p in (late1, late2):
+            service.handle_incoming_file(
+                IncomingFile(
+                    filename=p.name,
+                    filepath=p,
+                    size_bytes=p.stat().st_size,
+                    is_stable=True,
+                )
+            )
+
+        recovery = db.get_recovery_files()
+        assert len(recovery) == 2
+
+        # Dismiss the first one
+        resp = svc_client.post(f"/recovery/dismiss/{recovery[0]['id']}", follow_redirects=False)
+        assert resp.status_code == 303
+        assert len(db.get_recovery_files()) == 1
+
+        # Assign remaining one to new day
+        resp = svc_client.post("/recovery/assign-next-day", follow_redirects=False)
+        assert resp.status_code == 303
+        assert len(db.get_recovery_files()) == 0
+        day2 = db.get_job("DAY_002")
+        assert day2 is not None
+        assert day2["state"] == JobState.WAITING_FOR_DAILY_NOTE
+        assert day2["clip_count"] == 1

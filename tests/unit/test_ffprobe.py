@@ -9,8 +9,10 @@ import pytest
 
 from revx.media.ffprobe import (
     FFprobeError,
+    _classify_color_profile,
     _parse_datetime,
     _parse_fps,
+    parse_dji_filename_info,
     probe_file,
     validate_video,
 )
@@ -103,6 +105,35 @@ class TestProbeFile:
         assert metadata["resolution"] == "320x240"
         assert abs(metadata["fps"] - 30.0) < 0.1
         assert metadata["codec"] == "h264"
+        assert metadata["bit_depth"] == 8
+        assert metadata["color_profile"] == "rec709"
         assert metadata["audio_codec"] == "aac"
+        assert metadata["audio_sample_rate"] == 48000
+        assert metadata["audio_channels"] == 1
         assert metadata["duration"] > 1.5
         assert validate_video(output) is True
+
+
+class TestDJIFilenameAndColorClassification:
+    """Test DJI Osmo Action 4 filename parsing and color profile classification."""
+
+    def test_parse_dji_action4_filename_with_timestamp(self):
+        dt, num = parse_dji_filename_info("DJI_20261126143022_0007_D.MP4")
+        assert dt is not None
+        assert (dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second) == (2026, 11, 26, 14, 30, 22)
+        assert num == 7
+
+    def test_parse_dji_classic_filename(self):
+        dt, num = parse_dji_filename_info("DJI_0012.MP4")
+        assert dt is None
+        assert num == 12
+
+    def test_parse_arbitrary_filename(self):
+        dt, num = parse_dji_filename_info("mountain_pass.mp4")
+        assert dt is None
+        assert num is None
+
+    def test_color_profile_dlog_m_vs_rec709(self):
+        assert _classify_color_profile(10, "hevc", None, None, None, "DJIMeta", {}) == "d_log_m"
+        assert _classify_color_profile(10, "hevc", "bt709", "bt709", "bt709", "DJI Osmo Action4", {}) == "d_log_m"
+        assert _classify_color_profile(8, "h264", "bt709", "bt709", "bt709", "Lavf62.3", {}) == "rec709"

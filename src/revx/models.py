@@ -73,14 +73,37 @@ class SourceClip(BaseModel):
     original_path: Path
     organized_path: Path
     sha256: str
+    size_bytes: int = 0
     duration_seconds: float
     resolution: str
+    width: int = 0
+    height: int = 0
     fps: float
     codec: str
+    pix_fmt: Optional[str] = None
+    bit_depth: int = 8
+    color_space: Optional[str] = None
+    color_transfer: Optional[str] = None
+    color_primaries: Optional[str] = None
+    color_profile: str = "unknown"
     audio_codec: Optional[str] = None
+    audio_sample_rate: Optional[int] = None
+    audio_channels: Optional[int] = None
     recording_timestamp: Optional[datetime.datetime] = None
     camera_clip_number: Optional[int] = None
+    order_source: str = "manifest_order"
     ingested_at: datetime.datetime = Field(default_factory=datetime.datetime.now)
+
+
+class SourceManifest(BaseModel):
+    """Immutable chronological manifest for a production day's source footage."""
+
+    manifest_version: int = 1
+    day_id: str
+    created_at: datetime.datetime = Field(default_factory=datetime.datetime.now)
+    source_count: int
+    total_duration_seconds: float
+    clips: list[SourceClip]
 
 
 class DailyJob(BaseModel):

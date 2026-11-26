@@ -3,16 +3,17 @@
 Serves the local-only dashboard at http://127.0.0.1:8765 for:
   - Production status overview and job history
   - SSD connection status, capacity, and one-click setup
-  - Incoming video tracking and recovery alerts
+  - Incoming video tracking, source manifest inspection, and recovery controls
   - Daily creative note & in-browser voice-note recording submission
   - Final export location display
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -25,6 +26,9 @@ from revx.storage.database import RevxDatabase
 from revx.storage.file_watcher import is_supported_video_path
 from revx.storage.ssd_manager import SSDManager
 
+if TYPE_CHECKING:
+    from revx.service import StudioService
+
 logger = logging.getLogger("revx.api.dashboard")
 
 _THIS_DIR = Path(__file__).parent.parent / "dashboard"
@@ -36,6 +40,7 @@ def create_app(
     db: RevxDatabase,
     ssd_manager: SSDManager,
     on_note_submitted: Optional[Callable[[str, str], None]] = None,
+    service: Optional[StudioService] = None,
 ) -> FastAPI:
     """Create the FastAPI dashboard application."""
     app = FastAPI(title="REVX Studio", version="0.1.0")
@@ -84,6 +89,8 @@ def create_app(
         error_msg = None
         export_path = None
         tracked_files: list[dict] = []
+        ingested_clips: list[dict] = []
+        manifest_path: Optional[str] = None
 
         display_job = active_job or latest_job
         if display_job:
@@ -93,6 +100,9 @@ def create_app(
             error_msg = display_job.get("error_message")
             export_path = display_job.get("export_path")
             tracked_files = db.get_incoming_files(day_id=current_day)
+            ingested_clips = db.get_clips_for_day(current_day)
+            meta = db.get_job_metadata(current_day)
+            manifest_path = meta.get("manifest_path")
 
         available_volumes = (
             ssd_manager.list_external_volumes() if not ssd_manager.is_configured else []
@@ -118,6 +128,8 @@ def create_app(
                 "storage_message": storage["message"],
                 "incoming_count": incoming_count,
                 "tracked_files": tracked_files,
+                "ingested_clips": ingested_clips,
+                "manifest_path": manifest_path,
                 "recovery_files": recovery_files,
                 "production_state": production_state,
                 "progress_msg": progress_msg,
@@ -135,7 +147,7 @@ def create_app(
         creative_note: str = Form(""),
         voice_note: Optional[UploadFile] = File(None),
     ):
-        """Submit the daily creative note or recorded voice note."""
+        """Submit the daily creative note or recorded voice note and trigger ingestion."""
         active_job = db.get_active_job()
         if not active_job:
             return RedirectResponse(url="/", status_code=303)
@@ -162,12 +174,36 @@ def create_app(
         elif not note_text:
             return RedirectResponse(url="/", status_code=303)
 
-        db.set_creative_note(day_id, note_text, voice_note_path=voice_note_path)
-        logger.info("Creative note submitted for %s: %s", day_id, note_text[:100])
+        if service is not None:
+            service.submit_daily_note(
+                day_id,
+                note_text,
+                voice_note_path=voice_note_path,
+                run_async=True,
+                auto_ingest=True,
+            )
+        else:
+            db.set_creative_note(day_id, note_text, voice_note_path=voice_note_path)
+            logger.info("Creative note submitted for %s: %s", day_id, note_text[:100])
+            if on_note_submitted:
+                on_note_submitted(day_id, note_text)
 
-        if on_note_submitted:
-            on_note_submitted(day_id, note_text)
+        return RedirectResponse(url="/", status_code=303)
 
+    @app.post("/recovery/assign-next-day")
+    async def recovery_assign_next_day():
+        """Assign RECOVERY_FLAGGED files into a safe open/new day job."""
+        if service is not None:
+            service.assign_recovery_to_new_day()
+        return RedirectResponse(url="/", status_code=303)
+
+    @app.post("/recovery/dismiss/{file_id}")
+    async def recovery_dismiss(file_id: int):
+        """Dismiss a flagged recovery file from queue without deleting from disk."""
+        if service is not None:
+            service.dismiss_recovery_file(file_id)
+        else:
+            db.dismiss_recovery_file(file_id)
         return RedirectResponse(url="/", status_code=303)
 
     @app.get("/api/status")
@@ -208,7 +244,25 @@ def create_app(
             return JSONResponse({"error": "Job not found"}, status_code=404)
         clips = db.get_clips_for_day(day_id)
         incoming = db.get_incoming_files(day_id=day_id)
-        return {"job": job, "incoming_files": incoming, "clips": clips}
+        meta = db.get_job_metadata(day_id)
+        return {
+            "job": job,
+            "metadata": meta,
+            "incoming_files": incoming,
+            "clips": clips,
+        }
+
+    @app.get("/api/job/{day_id}/manifest")
+    async def api_job_manifest(day_id: str):
+        """Return the immutable source_manifest.json for day_id if generated."""
+        job = db.get_job(day_id)
+        if not job:
+            return JSONResponse({"error": "Job not found"}, status_code=404)
+        meta = db.get_job_metadata(day_id)
+        manifest_path = meta.get("manifest_path")
+        if manifest_path and Path(manifest_path).exists():
+            return json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+        return JSONResponse({"error": "Manifest not generated yet"}, status_code=404)
 
     @app.get("/api/volumes")
     async def api_volumes():
@@ -237,7 +291,8 @@ def _state_to_message(state: str) -> str:
     messages = {
         JobState.FOOTAGE_DETECTED: "New footage detected, preparing daily job...",
         JobState.WAITING_FOR_DAILY_NOTE: "Waiting for your daily story note...",
-        JobState.INGESTING: "Ingesting and organizing footage...",
+        JobState.INGESTING: "Ingesting, hashing, and sorting footage chronologically...",
+        JobState.INGESTED: "Footage ingested and chronological manifest verified.",
         JobState.ANALYZING: "Analyzing scenes and extracting frames...",
         JobState.CLAUDE_PLANNING: "Claude is crafting the edit plan...",
         JobState.VALIDATING_EDIT_PLAN: "Validating chronological edit plan...",

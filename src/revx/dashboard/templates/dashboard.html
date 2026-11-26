@@ -46,7 +46,7 @@
                 <p class="stat">files in 01_INCOMING</p>
             </div>
 
-            <div class="card {{ 'card-ok' if production_state == 'READY_FOR_REVIEW' else '' }}">
+            <div class="card {{ 'card-ok' if production_state in ('READY_FOR_REVIEW', 'INGESTED') else '' }}">
                 <h3>Production Stage</h3>
                 <div class="production-state">{{ progress_msg }}</div>
             </div>
@@ -69,8 +69,38 @@
         {% endif %}
 
         {% if recovery_files %}
-        <section class="warning-banner">
-            <p>Recovery Queue: {{ recovery_files|length }} file(s) arrived after the active day was frozen and are held safely for controlled recovery.</p>
+        <section class="card card-highlight" style="margin-bottom: 1.5rem;">
+            <h2>Controlled Recovery Queue</h2>
+            <p class="stat" style="margin-bottom: 0.75rem;">
+                {{ recovery_files|length }} file(s) arrived after the active job was frozen and were safely isolated from the active timeline.
+            </p>
+            <table class="jobs-table" style="margin-bottom: 1rem;">
+                <thead>
+                    <tr>
+                        <th>Filename</th>
+                        <th>Size</th>
+                        <th>Detected</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for rf in recovery_files %}
+                    <tr>
+                        <td><code>{{ rf.filename }}</code></td>
+                        <td>{{ "%.1f" | format(rf.size_bytes / (1024 * 1024)) }} MB</td>
+                        <td>{{ rf.detected_at[:19] }}</td>
+                        <td>
+                            <form method="post" action="/recovery/dismiss/{{ rf.id }}" style="display:inline;">
+                                <button type="submit" class="btn-secondary">Dismiss</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            <form method="post" action="/recovery/assign-next-day">
+                <button type="submit" class="btn-submit">Assign Recovery Files to New Day</button>
+            </form>
         </section>
         {% endif %}
 
@@ -106,7 +136,7 @@
         {% if needs_note %}
         <section class="card card-highlight note-section">
             <h2>What happened today?</h2>
-            <p>Describe the day's ride and main highlight — write a short note or record a voice note below.</p>
+            <p>Describe the day's ride and main highlight — write a short note or record a voice note below. Submitting starts ingestion automatically.</p>
 
             {% if active_job and active_job.creative_note %}
             <div class="saved-note">
@@ -146,6 +176,44 @@
                     </button>
                 </div>
             </form>
+        </section>
+        {% endif %}
+
+        <!-- Chronological Source Manifest -->
+        {% if ingested_clips %}
+        <section class="card" style="margin-bottom: 2rem;">
+            <h2>Chronological Source Manifest — {{ current_day }}</h2>
+            {% if manifest_path %}
+            <p class="stat" style="margin-bottom: 0.5rem;">Manifest: <code>{{ manifest_path }}</code> · <a href="/api/job/{{ current_day }}/manifest" style="color: var(--accent);">View JSON</a></p>
+            {% endif %}
+            <table class="jobs-table">
+                <thead>
+                    <tr>
+                        <th>Order</th>
+                        <th>Clip ID</th>
+                        <th>Original File</th>
+                        <th>Duration</th>
+                        <th>Format</th>
+                        <th>Color Profile</th>
+                        <th>Recorded</th>
+                        <th>SHA-256</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for clip in ingested_clips %}
+                    <tr>
+                        <td><strong>#{{ clip.source_order }}</strong></td>
+                        <td><code>{{ clip.clip_id }}</code></td>
+                        <td>{{ clip.original_filename }}</td>
+                        <td>{{ "%.1f" | format(clip.duration_seconds) }}s</td>
+                        <td>{{ clip.resolution }} @ {{ "%.0f" | format(clip.fps) }}fps ({{ clip.codec }})</td>
+                        <td>{{ clip.metadata.get('bit_depth', 8) }}-bit {{ clip.metadata.get('color_profile', 'unknown') }}</td>
+                        <td>{{ clip.recording_timestamp[:19] if clip.recording_timestamp else clip.metadata.get('order_source', '—') }}</td>
+                        <td><code>{{ clip.sha256[:12] }}</code></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
         </section>
         {% endif %}
 

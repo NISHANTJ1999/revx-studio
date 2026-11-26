@@ -128,7 +128,12 @@ def _cmd_start(args) -> None:
     def on_note_submitted(day_id: str, note_text: str) -> None:
         logger.info("Daily brief recorded for %s (%d chars)", day_id, len(note_text))
 
-    app = create_app(db=db, ssd_manager=ssd, on_note_submitted=on_note_submitted)
+    app = create_app(
+        db=db,
+        ssd_manager=ssd,
+        on_note_submitted=on_note_submitted,
+        service=service,
+    )
 
     cleaned_up = False
 

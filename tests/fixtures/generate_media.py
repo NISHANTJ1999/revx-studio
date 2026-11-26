@@ -44,6 +44,11 @@ def generate_test_clip(
     if creation_time is None:
         creation_time = datetime.now()
 
+    if creation_time.tzinfo is not None:
+        creation_meta = creation_time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    else:
+        creation_meta = creation_time.strftime("%Y-%m-%dT%H:%M:%S.000000Z")
+
     # Build FFmpeg command (use color source without drawtext so standard Homebrew FFmpeg works)
     cmd = [
         "ffmpeg", "-y",
@@ -69,7 +74,7 @@ def generate_test_clip(
 
     # Embed creation timestamp
     cmd.extend([
-        "-metadata", f"creation_time={creation_time.strftime('%Y-%m-%dT%H:%M:%S.000000Z')}",
+        "-metadata", f"creation_time={creation_meta}",
         "-t", str(duration),
         str(output_path),
     ])

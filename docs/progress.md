@@ -40,4 +40,27 @@
 - Local Homebrew FFmpeg `8.0.1_4` includes `h264_videotoolbox`, `lut3d`, `loudnorm`, `overlay`, and `drawbox`, but omits `drawtext` and `subtitles`/`ass`. Test media generation was adapted cleanly, and Milestone 6 title/caption rendering is planned around PNG/Pillow + `overlay` (or `ffmpeg-full`).
 
 ### Next Step
-- **Milestone 2**: Wire `StudioService` note submission to trigger `IngestionPipeline` automatically, emit immutable `source_manifest.json` per day, and add controlled recovery resolution for `RECOVERY_FLAGGED` files.
+- **Milestone 3**: Scene-boundary detection (`PySceneDetect`), adaptive representative frame extraction + stamped contact sheets, OpenCV quality/exposure/blur metrics, audio extraction, local Whisper transcription (`transcript.json` + `.srt` + voice notes), and `720p`/`1080p` proxies.
+
+---
+
+## Milestone 2: Automatic Ingestion, Metadata Extraction, Source Manifest & Chronological Sorting
+
+**Status**: Verified & Complete (2026-11-26)
+
+### What Was Built
+- **Rich FFprobe & DJI Metadata Extraction** (`src/revx/media/ffprobe.py`):
+  - Extracts duration, dimensions, resolution, FPS (`avg_frame_rate` / `r_frame_rate`), codec, profile, `pix_fmt`, bit depth (`8-bit` vs `10-bit`), color space/transfer/primaries, conservative color profile classification (`d_log_m` vs `rec709`), audio codec/sample rate/channels, and embedded creation timestamps.
+  - Parses real DJI Osmo Action 4 filenames (`DJI_YYYYMMDDHHMMSS_NNNN_D.MP4`) alongside classic `DJI_NNNN.MP4`.
+- **Chronological Ingestion & Immutable Manifest** (`src/revx/ingestion.py`, `src/revx/models.py`):
+  - Strict chronological sorting ignoring filesystem modification dates: (1) UTC-normalized embedded/filename camera timestamps, (2) sequential camera clip number, (3) ingestion manifest order fallback.
+  - SHA-256 deduplication across SQLite history (`known_hashes`) and within the same batch; verified atomic copy (`shutil.copy2` -> post-copy SHA-256 check -> `os.replace`) into `02_ORIGINALS/DAY_NNN/` without altering or deleting files in `01_INCOMING/`.
+  - Writes immutable `03_WORKSPACE/ANALYSIS/DAY_NNN_source_manifest.json` (`SourceManifest` model) and records `manifest_sha256` and `manifest_path` idempotently.
+- **Post-Brief Automation & Controlled Recovery** (`src/revx/service.py`, `src/revx/storage/database.py`, `src/revx/api/dashboard.py`, `src/revx/cli.py`):
+  - Submitting the daily creative brief on `http://127.0.0.1:8765` freezes the day's incoming files and triggers `IngestionPipeline` automatically, transitioning to `INGESTED`.
+  - Files previously handled in `01_INCOMING/` are skipped idempotently across restarts/subsequent days without ever deleting originals.
+  - Dashboard displays the chronological `Source Manifest` table (`GET /api/job/{day_id}/manifest`) and controlled recovery actions (`/recovery/assign-next-day`, `/recovery/dismiss/{file_id}`) for late `RECOVERY_FLAGGED` arrivals.
+
+### Verification Evidence (Observed)
+- `ruff check src tests`: **All checks passed** (0 errors).
+- `pytest -v --tb=short`: **104 passed in 4.77s**, including new unit and integration coverage in `tests/unit/test_ffprobe.py`, `tests/unit/test_dashboard.py`, and `tests/integration/test_milestone2_ingestion.py` (mixed-timezone timestamps with inverted `mtime`, DJI Action 4 filenames without embedded metadata, manifest fallback order, atomic manifest idempotency, intra-batch duplicate rejection, multi-day non-reingestion, corrupt file `FAILED_INGEST`, and dashboard recovery routes).

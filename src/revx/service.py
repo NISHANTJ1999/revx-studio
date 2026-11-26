@@ -1,14 +1,19 @@
-"""Milestone 1 production coordinator for REVX Studio.
+"""Production coordinator for REVX Studio (Milestones 1 & 2).
 
-Binds SSDManager, RevxDatabase, and FootageWatcher together so incoming footage
-automatically creates or attaches to the daily production job, enforces SSD
-verification and storage thresholds, and handles daily creative note submission.
+Binds SSDManager, RevxDatabase, FootageWatcher, and IngestionPipeline together:
+  - Watches 01_INCOMING and detects stable footage into daily jobs.
+  - Prevents previously ingested files in 01_INCOMING from re-triggering new days.
+  - Freezes a day's footage upon daily creative brief submission and executes
+    automated ingestion + immutable source_manifest.json generation.
+  - Flags late-arriving clips for controlled recovery and lets the user assign or
+    dismiss them cleanly.
 """
 
 from __future__ import annotations
 
 import logging
 import threading
+from pathlib import Path
 from typing import Callable, Optional
 
 from revx.constants import (
@@ -16,7 +21,8 @@ from revx.constants import (
     DEFAULT_STABILITY_SECONDS,
     JobState,
 )
-from revx.models import IncomingFile, SSDStatus
+from revx.ingestion import IngestionError, IngestionPipeline
+from revx.models import IncomingFile, SourceClip, SSDStatus
 from revx.storage.database import RevxDatabase
 from revx.storage.file_watcher import FootageWatcher
 from revx.storage.ssd_manager import SSDManager
@@ -25,7 +31,7 @@ logger = logging.getLogger("revx.service")
 
 
 class StudioService:
-    """Coordinates SSD verification, footage watching, and daily job creation."""
+    """Coordinates SSD verification, footage watching, ingestion, and recovery."""
 
     def __init__(
         self,
@@ -69,7 +75,7 @@ class StudioService:
             self._monitor_thread.join(timeout=5)
 
     def _try_start_watcher(self) -> bool:
-        """Attempt to verify SSD and start watching 01_INCOMING."""
+        """Verify SSD and start watching 01_INCOMING."""
         with self._lock:
             if not self.ssd.is_configured:
                 return False
@@ -89,7 +95,7 @@ class StudioService:
             )
             self._watcher.start()
             existing_count = self._watcher.scan_and_process_existing()
-            logger.info("Footage watcher active (%d existing files queued)", existing_count)
+            logger.info("Footage watcher active (%d existing files scanned)", existing_count)
             self._last_ssd_connected = True
             return True
 
@@ -144,17 +150,22 @@ class StudioService:
                 logger.info("Resumed %s → %s after SSD reconnect", day_id, prev_state)
 
     def handle_incoming_file(self, incoming: IncomingFile) -> Optional[str]:
-        """Handle a newly detected and stable file in 01_INCOMING.
+        """Handle a stable video file detected in 01_INCOMING.
 
         Returns:
-            The day_id the file was assigned to, or None if flagged for recovery
-            or blocked (e.g. SSD disconnected / insufficient space).
+            The day_id the file was assigned to, or None if already handled,
+            flagged for recovery, or blocked by SSD/storage checks.
         """
         with self._lock:
             try:
                 self.ssd.verify_ssd()
             except RuntimeError as exc:
                 logger.warning("Cannot process %s — SSD check failed: %s", incoming.filename, exc)
+                return None
+
+            # Ignore files already tracked/ingested from prior days (never deleted from 01_INCOMING)
+            if self.db.is_filepath_already_handled(str(incoming.filepath), incoming.size_bytes):
+                logger.debug("Skipping already-handled incoming file: %s", incoming.filename)
                 return None
 
             has_space, space_msg = self.ssd.has_sufficient_space()
@@ -171,8 +182,7 @@ class StudioService:
 
             active_job = self.db.get_active_job()
 
-            # If a job is already frozen (post-brief production in flight),
-            # never silently mix late files or start another day prematurely.
+            # Late footage arriving while a job is frozen must be isolated for recovery
             if active_job and active_job["state"] in JobState.FROZEN_STATES:
                 self.db.register_incoming_file(
                     day_id=None,
@@ -220,8 +230,10 @@ class StudioService:
         day_id: str,
         note_text: str,
         voice_note_path: Optional[str] = None,
+        run_async: bool = False,
+        auto_ingest: bool = True,
     ) -> dict:
-        """Persist the daily creative brief for an open job."""
+        """Save daily creative brief, freeze the batch, and trigger automated ingestion."""
         with self._lock:
             job = self.db.get_job(day_id)
             if not job:
@@ -233,6 +245,99 @@ class StudioService:
             if self._on_note_submitted:
                 self._on_note_submitted(day_id, note_text)
 
+            if auto_ingest:
+                self.db.update_job_state(day_id, JobState.INGESTING)
+                if run_async:
+                    thread = threading.Thread(
+                        target=self._run_ingestion_safe,
+                        args=(day_id,),
+                        daemon=True,
+                        name=f"ingest-{day_id}",
+                    )
+                    thread.start()
+                else:
+                    self.run_ingestion(day_id)
+
             updated = self.db.get_job(day_id)
             assert updated is not None
             return updated
+
+    def _run_ingestion_safe(self, day_id: str) -> None:
+        try:
+            self.run_ingestion(day_id)
+        except Exception:
+            logger.exception("Background ingestion failed for %s", day_id)
+
+    def run_ingestion(self, day_id: str) -> list[SourceClip]:
+        """Execute Milestone 2 ingestion and source manifest generation for day_id."""
+        with self._lock:
+            self.ssd.verify_ssd()
+            has_space, space_msg = self.ssd.has_sufficient_space()
+            if not has_space:
+                self.db.update_job_state(day_id, JobState.NEEDS_ATTENTION, space_msg)
+                raise IngestionError(space_msg)
+
+            assert self.ssd.originals_dir is not None
+            manifest_dir = (
+                self.ssd.workspace_dir / "ANALYSIS"
+                if self.ssd.workspace_dir
+                else None
+            )
+            tracked = self.db.get_incoming_files(day_id=day_id)
+            candidate_paths = [
+                Path(item["filepath"])
+                for item in tracked
+                if item["status"] in ("DETECTED", "INGESTED")
+            ]
+
+            if not candidate_paths:
+                raise IngestionError(f"No tracked incoming files found for {day_id}")
+
+            pipeline = IngestionPipeline(
+                db=self.db,
+                originals_dir=self.ssd.originals_dir,
+                manifest_dir=manifest_dir,
+            )
+            return pipeline.ingest_files(
+                incoming_files=candidate_paths,
+                day_id=day_id,
+                target_state=JobState.INGESTED,
+            )
+
+    # ── Controlled Recovery for Late-Arriving Footage ─────────────
+
+    def assign_recovery_to_new_day(self) -> Optional[str]:
+        """Assign all RECOVERY_FLAGGED files to a safe open/new daily job."""
+        with self._lock:
+            recovery = self.db.get_recovery_files()
+            if not recovery:
+                return None
+
+            self.ssd.verify_ssd()
+
+            active = self.db.get_active_job()
+            if active and active["state"] in JobState.OPEN_FOR_FOOTAGE_STATES:
+                target_day = active["day_id"]
+            else:
+                # Never reuse a frozen job; only assign to a brand-new job if no frozen job blocks,
+                # or create next sequential day cleanly once ready for recovery.
+                target_day = self.db.create_job()
+                export_dir = self.ssd.ensure_day_export_dirs(target_day)
+                self.db.set_export_path(target_day, str(export_dir))
+
+            for item in recovery:
+                self.db.reassign_recovery_file(item["id"], target_day)
+
+            tracked = self.db.get_incoming_files(day_id=target_day)
+            job = self.db.get_job(target_day)
+            if job:
+                self.db.update_job_clips(target_day, len(tracked), job.get("total_duration", 0.0))
+                self.db.update_job_state(target_day, JobState.WAITING_FOR_DAILY_NOTE)
+
+            logger.info("Assigned %d recovery file(s) to %s", len(recovery), target_day)
+            return target_day
+
+    def dismiss_recovery_file(self, file_id: int) -> bool:
+        """Dismiss a RECOVERY_FLAGGED item without deleting the file from disk."""
+        with self._lock:
+            return self.db.dismiss_recovery_file(file_id)

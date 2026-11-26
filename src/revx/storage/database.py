@@ -8,10 +8,11 @@ Stored on internal Mac storage under ~/Library/Application Support/REVXStudio/da
 from __future__ import annotations
 
 import datetime
+import json
 import logging
 import sqlite3
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from revx.constants import DATABASE_DIR, DB_FILENAME, JobState
 
@@ -244,6 +245,33 @@ class RevxDatabase:
         )
         self.conn.commit()
 
+    def update_job_metadata(self, day_id: str, updates: dict[str, Any]) -> None:
+        """Merge key-value pairs into daily_jobs.metadata_json."""
+        job = self.get_job(day_id)
+        if not job:
+            return
+        try:
+            current = json.loads(job.get("metadata_json") or "{}")
+        except json.JSONDecodeError:
+            current = {}
+        current.update(updates)
+        now = datetime.datetime.now().isoformat()
+        self.conn.execute(
+            "UPDATE daily_jobs SET metadata_json = ?, updated_at = ? WHERE day_id = ?",
+            (json.dumps(current), now, day_id),
+        )
+        self.conn.commit()
+
+    def get_job_metadata(self, day_id: str) -> dict[str, Any]:
+        """Parse and return daily_jobs.metadata_json."""
+        job = self.get_job(day_id)
+        if not job:
+            return {}
+        try:
+            return json.loads(job.get("metadata_json") or "{}")
+        except json.JSONDecodeError:
+            return {}
+
     def increment_retry(self, day_id: str) -> int:
         """Increment retry_count for a job and return the updated value."""
         self.conn.execute(
@@ -292,6 +320,17 @@ class RevxDatabase:
             logger.info("Registered incoming file %s (day=%s, status=%s)", filename, day_id, status)
         return inserted
 
+    def is_filepath_already_handled(self, filepath: str, size_bytes: int) -> bool:
+        """Return True if this exact filepath + size is already tracked across any job."""
+        row = self.conn.execute(
+            """SELECT id FROM incoming_files
+               WHERE filepath = ? AND size_bytes = ?
+                 AND status IN ('DETECTED', 'INGESTED', 'DUPLICATE', 'RECOVERY_FLAGGED', 'DISMISSED')
+               LIMIT 1""",
+            (filepath, size_bytes),
+        ).fetchone()
+        return row is not None
+
     def get_incoming_files(
         self,
         day_id: Optional[str] = None,
@@ -318,23 +357,61 @@ class RevxDatabase:
         """Return incoming files flagged for controlled recovery."""
         return self.get_incoming_files(status="RECOVERY_FLAGGED")
 
+    def get_incoming_file_by_id(self, file_id: int) -> Optional[dict]:
+        """Return a single incoming_files row by primary key."""
+        row = self.conn.execute(
+            "SELECT * FROM incoming_files WHERE id = ?", (file_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
     def update_incoming_file_status(
-        self, filepath: str, status: str, day_id: Optional[str] = None,
+        self,
+        filepath: str,
+        status: str,
+        day_id: Optional[str] = None,
+        sha256: Optional[str] = None,
     ) -> None:
-        """Update status of a tracked incoming file."""
+        """Update status (and optionally sha256) of a tracked incoming file."""
         now = datetime.datetime.now().isoformat()
         if day_id is not None:
             self.conn.execute(
-                "UPDATE incoming_files SET status = ?, updated_at = ? "
-                "WHERE filepath = ? AND day_id = ?",
-                (status, now, filepath, day_id),
+                """UPDATE incoming_files
+                   SET status = ?, sha256 = COALESCE(?, sha256), updated_at = ?
+                   WHERE filepath = ? AND day_id = ?""",
+                (status, sha256, now, filepath, day_id),
             )
         else:
             self.conn.execute(
-                "UPDATE incoming_files SET status = ?, updated_at = ? WHERE filepath = ?",
-                (status, now, filepath),
+                """UPDATE incoming_files
+                   SET status = ?, sha256 = COALESCE(?, sha256), updated_at = ?
+                   WHERE filepath = ?""",
+                (status, sha256, now, filepath),
             )
         self.conn.commit()
+
+    def reassign_recovery_file(self, file_id: int, target_day_id: str) -> bool:
+        """Move a RECOVERY_FLAGGED incoming_files entry into an open target job."""
+        now = datetime.datetime.now().isoformat()
+        row = self.get_incoming_file_by_id(file_id)
+        if not row or row["status"] != "RECOVERY_FLAGGED":
+            return False
+        self.conn.execute(
+            "UPDATE incoming_files SET day_id = ?, status = 'DETECTED', updated_at = ? WHERE id = ?",
+            (target_day_id, now, file_id),
+        )
+        self.conn.commit()
+        return True
+
+    def dismiss_recovery_file(self, file_id: int) -> bool:
+        """Mark a RECOVERY_FLAGGED file as DISMISSED without deleting it from disk."""
+        now = datetime.datetime.now().isoformat()
+        cursor = self.conn.execute(
+            "UPDATE incoming_files SET status = 'DISMISSED', updated_at = ? "
+            "WHERE id = ? AND status = 'RECOVERY_FLAGGED'",
+            (now, file_id),
+        )
+        self.conn.commit()
+        return cursor.rowcount > 0
 
     # ── Source clips ──────────────────────────────────────────────
 
@@ -354,18 +431,22 @@ class RevxDatabase:
         recording_timestamp: Optional[str] = None,
         camera_clip_number: Optional[int] = None,
         organized_path: Optional[str] = None,
+        metadata: Optional[dict[str, Any]] = None,
     ) -> None:
-        """Add a verified source clip and register its SHA-256 hash."""
+        """Add a verified source clip and register its SHA-256 hash idempotently."""
         now = datetime.datetime.now().isoformat()
+        meta_str = json.dumps(metadata or {})
         self.conn.execute(
-            """INSERT INTO source_clips
+            """INSERT OR REPLACE INTO source_clips
                (clip_id, day_id, source_order, original_filename, original_path,
                 organized_path, sha256, duration_seconds, resolution, fps,
-                codec, audio_codec, recording_timestamp, camera_clip_number, ingested_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                codec, audio_codec, recording_timestamp, camera_clip_number,
+                ingested_at, metadata_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (clip_id, day_id, source_order, original_filename, original_path,
              organized_path, sha256, duration_seconds, resolution, fps,
-             codec, audio_codec, recording_timestamp, camera_clip_number, now),
+             codec, audio_codec, recording_timestamp, camera_clip_number,
+             now, meta_str),
         )
         self.conn.execute(
             """INSERT OR IGNORE INTO known_hashes (sha256, clip_id, filename, added_at)
@@ -381,7 +462,15 @@ class RevxDatabase:
             "SELECT * FROM source_clips WHERE day_id = ? ORDER BY source_order",
             (day_id,),
         ).fetchall()
-        return [dict(r) for r in rows]
+        results: list[dict] = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["metadata"] = json.loads(d.get("metadata_json") or "{}")
+            except json.JSONDecodeError:
+                d["metadata"] = {}
+            results.append(d)
+        return results
 
     def is_duplicate_hash(self, sha256: str) -> Optional[str]:
         """Return the existing clip_id if hash is already known, else None."""

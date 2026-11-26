@@ -76,8 +76,8 @@ REVX_STUDIO/
 | `service.py` | M1 | `StudioService` coordinator binding SSD monitor, file watcher, recovery flagging, and job lifecycle |
 | `api/dashboard.py` | M1 | FastAPI local server (`127.0.0.1:8765`), health check, REST endpoints, Jinja2 UI + voice recording |
 | `cli.py` | M1 | Single-command CLI (`start`, `stop`, `status`, `setup-ssd`, `setup-archive`, `diag`) |
-| `media/ffprobe.py` | M2 | FFprobe metadata & embedded creation timestamp extraction |
-| `ingestion.py` | M2 | Batch validation, SHA-256 deduplication, chronological sorting, `02_ORIGINALS` organization |
+| `media/ffprobe.py` | M2 | FFprobe video/audio/color metadata (`bit_depth`, `d_log_m` vs `rec709`), creation timestamps, DJI Action 4 filename parsing |
+| `ingestion.py` | M2 | Batch validation, SHA-256 deduplication, UTC-safe chronological sorting, verified atomic copy to `02_ORIGINALS`, immutable `DAY_NNN_source_manifest.json` |
 | `notifications.py` | M7 | Native macOS `osascript` notifications |
 
 ## Production Job State Machine
