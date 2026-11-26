@@ -423,3 +423,13 @@ class TestMilestone7NotificationsAndLaunchd:
         assert clear_resp.status_code == 200
         assert clear_resp.json()["configured"] is False
 
+        # Saving via HTML form auto-sends a welcome confirmation alert
+        form_resp = client.post(
+            "/discord/configure",
+            data={"webhook_url": sample_url, "action": "save"},
+            follow_redirects=False,
+        )
+        assert form_resp.status_code == 303
+        assert len(sent_payloads) == 3
+        assert "Webhook Connected" in sent_payloads[2][1]["embeds"][0]["title"]
+

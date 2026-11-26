@@ -515,6 +515,11 @@ def create_app(
         elif webhook_url.strip():
             try:
                 save_discord_webhook_url(webhook_url)
+                notify(
+                    title="REVX Studio",
+                    message="Discord notifications connected! You will receive 4K export, QC, Claude checkpoint, and SSD alerts here.",
+                    subtitle="Webhook Connected",
+                )
             except ValueError as exc:
                 return JSONResponse({"status": "error", "message": str(exc)}, status_code=400)
         return RedirectResponse(url="/", status_code=303)
