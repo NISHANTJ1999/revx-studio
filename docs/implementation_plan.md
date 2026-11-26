@@ -10,7 +10,7 @@
 | **Milestone 4** | `agent/claude_editor.py` via official `claude -p --output-format json --json-schema` CLI, permanent YAML configs (`config/*.yaml`), summarized `EditorialMemoryManager`, structured `DAY_NNN_EDIT_PLAN.json` generation, auth/usage-limit checkpointing, dashboard plan viewer & resume button | **Completed & Verified** |
 | **Milestone 5** | Chronological order validator (`agent/plan_validator.py`), timeline execution builder (`editor/timeline_builder.py`), `DAY_NNN_TIMELINE.json`, crossfade/ducking/subtitle coordinate mapping, asset & path safety checks | **Completed & Verified** |
 | **Milestone 6** | FFmpeg non-linear rendering engine (`ffmpeg_engine.py`, `color_grading.py`, `audio_mixer.py`, `subtitle_renderer.py`, `thumbnail_generator.py`), official DJI D-Log M -> Rec.709 3D LUT + VideoToolbox M4 benchmark (`1.89x` realtime), 4K render + 1080p preview + SRT + highlight thumbnail | **Completed & Verified** |
-| **Milestone 7** | `quality_control/validator.py` (duration, FPS, resolution, loudness, black frames, silence intervals, SRT check), macOS notifications, failure isolation, retry/resume checkpoints, `launchd` service install | Pending |
+| **Milestone 7** | `quality_control/validator.py` (duration, FPS, resolution, Rec.709, EBU R128 loudness, black frames, silence intervals, SRT check, originals safety), macOS `osascript` notifications, failure isolation, stage-checkpoint resume (`revx resume` & dashboard), `launchd` service install/uninstall | **Completed & Verified** |
 | **Milestone 8** | End-to-end integration test with real DJI Osmo Action 4 D-Log M footage | Pending |
 | **Milestone 9** | 7-day reliability test, storage cleanup guidance, archive drive transfer automation | Pending |
 

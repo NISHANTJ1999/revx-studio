@@ -62,9 +62,16 @@
         </section>
         {% endif %}
 
-        {% if error_msg %}
+        {% if error_msg or can_resume %}
         <section class="error-banner">
+            {% if error_msg %}
             <p>Error: {{ error_msg }}</p>
+            {% endif %}
+            {% if can_resume %}
+            <form method="post" action="/job/{{ current_day }}/resume" style="margin-top: 0.75rem;">
+                <button type="submit" class="btn-submit">Resume From Checkpoint (Retries: {{ retry_count }})</button>
+            </form>
+            {% endif %}
         </section>
         {% endif %}
 
@@ -255,6 +262,43 @@
             <p class="stat">Final 4K MP4: <code>{{ render_report.final_video_path }}</code></p>
             <p class="stat">1080p Preview: <code>{{ render_report.preview_video_path }}</code></p>
             <p class="stat">Captions SRT: <code>{{ render_report.srt_path }}</code></p>
+            {% if can_qc %}
+            <form method="post" action="/job/{{ current_day }}/qc" style="margin-top: 1rem;">
+                <button type="submit" class="btn-submit">Run Technical Quality Control</button>
+            </form>
+            {% endif %}
+        </section>
+        {% endif %}
+
+        <!-- Quality Control Gate (Milestone 7) -->
+        {% if qc_report %}
+        <section class="card {{ 'card-ok' if qc_report.passed else 'card-error' }}" style="margin-bottom: 2rem;">
+            <h2>Quality Control Gate — {{ current_day }} ({{ 'PASSED' if qc_report.passed else 'FAILED' }})</h2>
+            <p class="stat" style="margin-bottom: 0.75rem;">
+                Measured: {{ qc_report.actual_resolution }} @ {{ qc_report.actual_fps }}fps ·
+                {{ "%.2f" | format(qc_report.actual_duration_seconds) }}s ·
+                Loudness: {{ qc_report.integrated_lufs if qc_report.integrated_lufs is not none else 'N/A' }} LUFS
+                (TP {{ qc_report.true_peak_dbfs if qc_report.true_peak_dbfs is not none else 'N/A' }} dBFS) ·
+                <a href="/api/job/{{ current_day }}/qc" style="color: var(--accent);">View QC JSON</a>
+            </p>
+            <table class="jobs-table">
+                <thead>
+                    <tr>
+                        <th>Check</th>
+                        <th>Status</th>
+                        <th>Details</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in qc_report.checks %}
+                    <tr>
+                        <td><code>{{ item.name }}</code></td>
+                        <td><span class="state-badge">{{ item.severity | upper }}</span></td>
+                        <td>{{ item.message }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
         </section>
         {% endif %}
 

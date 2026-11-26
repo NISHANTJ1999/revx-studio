@@ -35,8 +35,12 @@ open http://127.0.0.1:8765
 | Command | Description |
 |---------|-------------|
 | `revx start` | Start the server and file watcher |
+| `revx stop` | Stop the running REVX Studio daemon |
 | `revx status` | Show current production status |
 | `revx setup-ssd /Volumes/X` | Configure the external SSD |
+| `revx resume DAY_001` | Resume a failed or paused day from its last checkpoint |
+| `revx install-service [--load]` | Install macOS `launchd` auto-start LaunchAgent |
+| `revx uninstall-service [--unload]` | Remove macOS `launchd` LaunchAgent |
 | `revx diag` | Run system diagnostics |
 
 ## Architecture

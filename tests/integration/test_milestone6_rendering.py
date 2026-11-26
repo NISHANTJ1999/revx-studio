@@ -311,6 +311,8 @@ class TestMilestone6EndToEndRendering:
             claude_editor=editor,
             auto_render=True,
             ffmpeg_engine=engine,
+            auto_qc=False,
+            notifications_enabled=False,
         )
 
         for p in (c1, c2, c3):
@@ -447,6 +449,7 @@ class TestMilestone6EndToEndRendering:
             auto_plan=True,
             claude_editor=editor,
             auto_render=False,
+            notifications_enabled=False,
         )
         service.handle_incoming_file(
             IncomingFile(filename=c1.name, filepath=c1, size_bytes=c1.stat().st_size, is_stable=True)
@@ -470,3 +473,7 @@ class TestMilestone6EndToEndRendering:
         assert "Render 4K &amp; 1080p Export" in client.get("/").text or "Render 4K & 1080p Export" in client.get("/").text
         post_resp = client.post("/job/DAY_001/render", follow_redirects=False)
         assert post_resp.status_code == 303
+        import threading
+        for t in threading.enumerate():
+            if t.name == "render-DAY_001":
+                t.join(timeout=5)

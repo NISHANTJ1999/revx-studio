@@ -16,10 +16,11 @@ import threading
 from pathlib import Path
 from typing import Callable, Optional
 
-from revx.agent.claude_editor import ClaudeEditor
+from revx.agent.claude_editor import ClaudeEditor, ClaudeUsageLimitError
 from revx.constants import (
     DEFAULT_STABILITY_CHECK_INTERVAL,
     DEFAULT_STABILITY_SECONDS,
+    MAX_STAGE_RETRIES,
     JobState,
 )
 from revx.editor.ffmpeg_engine import FFmpegEngine, RenderResult
@@ -27,6 +28,18 @@ from revx.ingestion import IngestionError, IngestionPipeline
 from revx.media.analyzer import AnalysisError, MediaAnalyzer
 from revx.media.transcriber import Transcriber
 from revx.models import AnalysisSummary, EditPlan, IncomingFile, SourceClip, SSDStatus
+from revx.notifications import (
+    notify_claude_usage_paused,
+    notify_job_complete,
+    notify_job_failed,
+    notify_qc_failed,
+    notify_ssd_disconnected,
+)
+from revx.quality_control import (
+    QualityControlError,
+    QualityControlReport,
+    QualityControlValidator,
+)
 from revx.storage.database import RevxDatabase
 from revx.storage.file_watcher import FootageWatcher
 from revx.storage.ssd_manager import SSDManager
@@ -52,6 +65,9 @@ class StudioService:
         claude_editor: Optional[ClaudeEditor] = None,
         auto_render: bool = True,
         ffmpeg_engine: Optional[FFmpegEngine] = None,
+        auto_qc: bool = True,
+        qc_validator: Optional[QualityControlValidator] = None,
+        notifications_enabled: bool = True,
     ):
         self.db = db
         self.ssd = ssd_manager
@@ -66,6 +82,9 @@ class StudioService:
         self._claude_editor = claude_editor
         self.auto_render = auto_render
         self._ffmpeg_engine = ffmpeg_engine
+        self.auto_qc = auto_qc
+        self._qc_validator = qc_validator
+        self.notifications_enabled = notifications_enabled
 
         self._lock = threading.RLock()
         self._watcher: Optional[FootageWatcher] = None
@@ -145,6 +164,13 @@ class StudioService:
             except Exception:
                 logger.exception("Error in SSD monitor loop")
 
+    def _notify(self, fn: Callable, *args) -> None:
+        if self.notifications_enabled:
+            try:
+                fn(*args)
+            except Exception:
+                logger.warning("Notification helper %s raised unexpectedly", getattr(fn, "__name__", fn))
+
     def _pause_active_job_for_disconnect(self) -> None:
         with self._lock:
             active = self.db.get_active_job()
@@ -155,6 +181,7 @@ class StudioService:
                     JobState.PAUSED_SSD_DISCONNECTED,
                     "External SSD disconnected.",
                 )
+                self._notify(notify_ssd_disconnected)
 
     def _resume_paused_jobs(self) -> None:
         with self._lock:
@@ -281,6 +308,8 @@ class StudioService:
                             self.run_planning(day_id)
                             if self.auto_render:
                                 self.run_rendering(day_id)
+                                if self.auto_qc:
+                                    self.run_qc(day_id)
 
             updated = self.db.get_job(day_id)
             assert updated is not None
@@ -295,8 +324,16 @@ class StudioService:
                     self.run_planning(day_id)
                     if self.auto_render:
                         self.run_rendering(day_id)
-        except Exception:
+                        if self.auto_qc:
+                            self.run_qc(day_id)
+        except ClaudeUsageLimitError:
+            logger.warning("Pipeline paused at Claude usage limit for %s", day_id)
+            self._notify(notify_claude_usage_paused, day_id)
+        except QualityControlError:
+            logger.error("Pipeline stopped at QC gate for %s", day_id)
+        except Exception as exc:
             logger.exception("Background pipeline failed for %s", day_id)
+            self._notify(notify_job_failed, day_id, str(exc))
 
     def run_ingestion(self, day_id: str) -> list[SourceClip]:
         """Execute Milestone 2 ingestion and source manifest generation for day_id."""
@@ -373,6 +410,88 @@ class StudioService:
                 ssd_manager=self.ssd,
             )
             return engine.render_day(day_id)
+
+    def run_qc(self, day_id: str) -> QualityControlReport:
+        """Execute Milestone 7 technical quality checks and send completion alerts."""
+        with self._lock:
+            self.ssd.verify_ssd()
+            validator = self._qc_validator or QualityControlValidator(
+                db=self.db,
+                ssd_manager=self.ssd,
+            )
+            try:
+                report = validator.validate_day(day_id, raise_on_fail=True)
+                self._notify(notify_job_complete, day_id)
+                return report
+            except QualityControlError as exc:
+                failures = exc.report.failures if exc.report else [str(exc)]
+                self._notify(notify_qc_failed, day_id, failures)
+                raise
+
+    def resume_day(self, day_id: str, force: bool = True) -> dict:
+        """Resume a job cleanly from its persisted checkpoint state without redoing completed stages."""
+        with self._lock:
+            job = self.db.get_job(day_id)
+            if not job:
+                raise ValueError(f"Job not found: {day_id}")
+
+            state = job["state"]
+            if not force and job.get("retry_count", 0) >= MAX_STAGE_RETRIES:
+                msg = f"Retry limit reached ({job['retry_count']}/{MAX_STAGE_RETRIES}) for {day_id}"
+                self.db.update_job_state(day_id, JobState.NEEDS_ATTENTION, error_message=msg)
+                raise RuntimeError(msg)
+
+            meta = self.db.get_job_metadata(day_id)
+
+            if state in (JobState.FOOTAGE_DETECTED, JobState.WAITING_FOR_DAILY_NOTE):
+                raise RuntimeError(f"{day_id} is still waiting for its daily brief before resuming.")
+
+            if state in (JobState.INGESTING, JobState.FAILED_INGEST) or (
+                state == JobState.NEEDS_ATTENTION and not meta.get("manifest_path")
+            ):
+                self.run_ingestion(day_id)
+                state = self.db.get_job(day_id)["state"]
+
+            if state == JobState.NEEDS_ATTENTION and not meta.get("analysis_summary_path") and self.auto_analyze:
+                self.run_analysis(day_id)
+                state = self.db.get_job(day_id)["state"]
+
+            stages: list[tuple[bool, tuple[str, ...], Callable[[str], object]]] = [
+                (
+                    self.auto_analyze,
+                    (JobState.INGESTED, JobState.ANALYZING, JobState.FAILED_ANALYSIS),
+                    self.run_analysis,
+                ),
+                (
+                    self.auto_plan,
+                    (
+                        JobState.ANALYZED,
+                        JobState.CLAUDE_PLANNING,
+                        JobState.VALIDATING_EDIT_PLAN,
+                        JobState.WAITING_FOR_CLAUDE_USAGE,
+                        JobState.FAILED_CLAUDE,
+                    ),
+                    self.run_planning,
+                ),
+                (
+                    self.auto_render,
+                    (JobState.PLAN_READY, JobState.RENDERING, JobState.FAILED_RENDER),
+                    self.run_rendering,
+                ),
+                (
+                    self.auto_qc,
+                    (JobState.RENDERED, JobState.QUALITY_CHECK, JobState.FAILED_QC),
+                    self.run_qc,
+                ),
+            ]
+            for enabled, matching_states, runner in stages:
+                if enabled and state in matching_states:
+                    runner(day_id)
+                    state = self.db.get_job(day_id)["state"]
+
+            resumed = self.db.get_job(day_id)
+            assert resumed is not None
+            return resumed
 
     # ── Controlled Recovery for Late-Arriving Footage ─────────────
 

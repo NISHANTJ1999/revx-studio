@@ -99,7 +99,9 @@ REVX_STUDIO/
 | `editor/subtitle_renderer.py` | M6 | Standalone `.srt` writer + Pillow transparent RGBA title, burned-in subtitle, and closing caption PNG plates |
 | `editor/thumbnail_generator.py` | M6 | Highlight frame extraction + `REVX NOMAD` corner badge stamping (`DAY_NNN_THUMBNAIL.jpg`) |
 | `editor/ffmpeg_engine.py` | M6 | Full non-linear 4K VideoToolbox + 1080p preview renderer with `xfade`/cut/`dip_to_black` assembly and automatic `libx264` fallback |
-| `notifications.py` | M7 | Native macOS `osascript` notifications |
+| `quality_control/validator.py` | M7 | Automated post-render QC gate (`QualityControlValidator`): checks container/streams, resolution/FPS, Rec.709 VUI, A/V sync, EBU R128 loudness/peak, unexpected black frames & dead silence, SRT timestamps, and `02_ORIGINALS` integrity |
+| `notifications.py` | M7 | Native macOS `osascript` notifications for QC ready, QC/stage errors, Claude usage pause, and SSD disconnect |
+| `launchd.py` | M7 | Renders, validates, installs, and unloads `~/Library/LaunchAgents/com.revx.studio.plist` for login/Crash-safe startup |
 
 ## Production Job State Machine
 

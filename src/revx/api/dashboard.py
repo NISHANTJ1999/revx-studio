@@ -97,6 +97,8 @@ def create_app(
         edit_plan: Optional[dict] = None
         render_report: Optional[dict] = None
         has_thumbnail = False
+        qc_report: Optional[dict] = None
+        retry_count = 0
 
         display_job = active_job or latest_job
         if display_job:
@@ -105,6 +107,7 @@ def create_app(
             progress_msg = _state_to_message(display_job["state"])
             error_msg = display_job.get("error_message")
             export_path = display_job.get("export_path")
+            retry_count = int(display_job.get("retry_count") or 0)
             tracked_files = db.get_incoming_files(day_id=current_day)
             ingested_clips = db.get_clips_for_day(current_day)
             meta = db.get_job_metadata(current_day)
@@ -123,6 +126,9 @@ def create_app(
                 render_report = json.loads(Path(report_path).read_text(encoding="utf-8"))
                 thumb_p = render_report.get("thumbnail_path")
                 has_thumbnail = bool(thumb_p and Path(thumb_p).exists())
+            qc_path = meta.get("qc_report_path")
+            if qc_path and Path(qc_path).exists():
+                qc_report = json.loads(Path(qc_path).read_text(encoding="utf-8"))
 
         available_volumes = (
             ssd_manager.list_external_volumes() if not ssd_manager.is_configured else []
@@ -163,6 +169,19 @@ def create_app(
                 "has_thumbnail": has_thumbnail,
                 "can_render": edit_plan is not None
                 and production_state in (JobState.PLAN_READY, JobState.FAILED_RENDER),
+                "qc_report": qc_report,
+                "can_qc": production_state in (JobState.RENDERED, JobState.FAILED_QC),
+                "can_resume": production_state
+                in (
+                    JobState.FAILED_INGEST,
+                    JobState.FAILED_ANALYSIS,
+                    JobState.FAILED_CLAUDE,
+                    JobState.FAILED_RENDER,
+                    JobState.FAILED_QC,
+                    JobState.WAITING_FOR_CLAUDE_USAGE,
+                    JobState.NEEDS_ATTENTION,
+                ),
+                "retry_count": retry_count,
                 "recovery_files": recovery_files,
                 "production_state": production_state,
                 "progress_msg": progress_msg,
@@ -399,6 +418,41 @@ def create_app(
                     logger.exception("Manual render failed for %s", day_id)
 
             threading.Thread(target=_run, daemon=True, name=f"render-{day_id}").start()
+        return RedirectResponse(url="/", status_code=303)
+
+    @app.get("/api/job/{day_id}/qc")
+    async def api_job_qc(day_id: str):
+        """Return Milestone 7 QC validation report JSON for day_id."""
+        meta = db.get_job_metadata(day_id)
+        qc_path = meta.get("qc_report_path")
+        if qc_path and Path(qc_path).exists():
+            return json.loads(Path(qc_path).read_text(encoding="utf-8"))
+        return JSONResponse({"error": "QC report not generated yet"}, status_code=404)
+
+    @app.post("/job/{day_id}/qc")
+    async def trigger_job_qc(day_id: str):
+        """Run or re-run Milestone 7 quality control validation for day_id."""
+        if service is not None:
+            def _run() -> None:
+                try:
+                    service.run_qc(day_id)
+                except Exception:
+                    logger.exception("Manual QC run failed for %s", day_id)
+
+            threading.Thread(target=_run, daemon=True, name=f"qc-{day_id}").start()
+        return RedirectResponse(url="/", status_code=303)
+
+    @app.post("/job/{day_id}/resume")
+    async def trigger_job_resume(day_id: str):
+        """Resume an interrupted or failed daily job from its saved checkpoint."""
+        if service is not None:
+            def _run() -> None:
+                try:
+                    service.resume_day(day_id, force=True)
+                except Exception:
+                    logger.exception("Checkpoint resume failed for %s", day_id)
+
+            threading.Thread(target=_run, daemon=True, name=f"resume-{day_id}").start()
         return RedirectResponse(url="/", status_code=303)
 
     @app.get("/api/volumes")

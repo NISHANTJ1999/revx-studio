@@ -27,6 +27,7 @@ from revx.constants import (
     INTERNAL_DIRS,
     PID_FILE,
 )
+from revx.launchd import install_launch_agent, uninstall_launch_agent
 from revx.logging_config import setup_logging
 from revx.service import StudioService
 from revx.storage.database import RevxDatabase
@@ -73,6 +74,24 @@ def main() -> None:
     # diag
     subparsers.add_parser("diag", help="Run full system diagnostics")
 
+    # resume
+    resume_parser = subparsers.add_parser("resume", help="Resume an interrupted day from checkpoint")
+    resume_parser.add_argument("day_id", help="Day identifier (e.g. DAY_001)")
+
+    # install-service / uninstall-service (launchd)
+    inst_parser = subparsers.add_parser(
+        "install-service", help="Install macOS launchd background service"
+    )
+    inst_parser.add_argument(
+        "--load", action="store_true", help="Bootstrap the LaunchAgent immediately via launchctl"
+    )
+    uninst_parser = subparsers.add_parser(
+        "uninstall-service", help="Remove macOS launchd background service"
+    )
+    uninst_parser.add_argument(
+        "--unload", action="store_true", help="Unload the LaunchAgent via launchctl before removal"
+    )
+
     args = parser.parse_args()
 
     if args.command == "start":
@@ -87,6 +106,12 @@ def main() -> None:
         _cmd_setup_archive(args)
     elif args.command == "diag":
         _cmd_diag()
+    elif args.command == "resume":
+        _cmd_resume(args)
+    elif args.command == "install-service":
+        _cmd_install_service(args)
+    elif args.command == "uninstall-service":
+        _cmd_uninstall_service(args)
     else:
         parser.print_help()
 
@@ -331,6 +356,43 @@ def _cmd_diag() -> None:
     plist = Path.home() / "Library" / "LaunchAgents" / "com.revx.studio.plist"
     print(f"  LaunchAgent: {'Installed' if plist.exists() else 'Not installed'} ({plist})")
     print()
+
+
+def _cmd_resume(args) -> None:
+    """Resume a paused or failed production job from its saved stage checkpoint."""
+    setup_logging(log_to_file=True)
+    db = RevxDatabase()
+    db.connect()
+    ssd = SSDManager()
+    service = StudioService(db=db, ssd_manager=ssd)
+    try:
+        updated = service.resume_day(args.day_id, force=True)
+        print(f"Resumed {args.day_id} -> state: {updated['state']}")
+    except Exception as exc:
+        print(f"Resume failed for {args.day_id}: {exc}")
+        sys.exit(1)
+    finally:
+        db.close()
+
+
+def _cmd_install_service(args) -> None:
+    """Install com.revx.studio macOS LaunchAgent plist."""
+    setup_logging(log_to_file=False)
+    try:
+        plist = install_launch_agent(load_now=bool(args.load))
+        print(f"LaunchAgent installed: {plist}")
+        if not args.load:
+            print("Run `launchctl bootstrap gui/$(id -u) " + str(plist) + "` or pass --load to start immediately.")
+    except Exception as exc:
+        print(f"LaunchAgent install failed: {exc}")
+        sys.exit(1)
+
+
+def _cmd_uninstall_service(args) -> None:
+    """Remove com.revx.studio macOS LaunchAgent plist."""
+    setup_logging(log_to_file=False)
+    removed = uninstall_launch_agent(unload_now=bool(args.unload))
+    print("LaunchAgent removed." if removed else "LaunchAgent was not installed.")
 
 
 if __name__ == "__main__":
