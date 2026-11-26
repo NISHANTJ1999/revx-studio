@@ -194,3 +194,39 @@ class TestSSDSafety:
         assert export_root.exists()
         for sub in EXPORT_SUBDIRS:
             assert (export_root / sub).exists()
+
+    def test_get_volume_info_ignores_disk_images_and_readonly(self, tmp_path):
+        import plistlib
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        dmg_plist = plistlib.dumps({
+            "Internal": False,
+            "BusProtocol": "Disk Image",
+            "WritableVolume": False,
+            "VolumeName": "Claude",
+            "VolumeUUID": "DMG-UUID",
+        })
+        with patch(
+            "revx.storage.ssd_manager.subprocess.run",
+            return_value=SimpleNamespace(returncode=0, stdout=dmg_plist),
+        ):
+            assert SSDManager._get_volume_info(tmp_path) is None
+
+        usb_plist = plistlib.dumps({
+            "Internal": False,
+            "BusProtocol": "USB",
+            "WritableVolume": True,
+            "VolumeName": "NISHANT",
+            "VolumeUUID": "USB-UUID",
+            "MountPoint": str(tmp_path),
+            "FilesystemName": "APFS",
+        })
+        with patch(
+            "revx.storage.ssd_manager.subprocess.run",
+            return_value=SimpleNamespace(returncode=0, stdout=usb_plist),
+        ):
+            info = SSDManager._get_volume_info(tmp_path)
+            assert info is not None
+            assert info["name"] == "NISHANT"
+            assert info["uuid"] == "USB-UUID"

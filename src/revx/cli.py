@@ -260,7 +260,7 @@ def _cmd_setup_archive(args) -> None:
 
 def _cmd_diag() -> None:
     """Run system diagnostics."""
-    setup_logging(log_to_file=False)
+    setup_logging(level="WARNING", log_to_file=False)
 
     print("=== REVX Studio Diagnostics ===\n")
     print(f"  Python: {sys.version.split()[0]} ({sys.executable})")

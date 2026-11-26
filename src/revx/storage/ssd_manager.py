@@ -161,7 +161,9 @@ class SSDManager:
 
             plist_data = plistlib.loads(result.stdout)
             is_internal = plist_data.get("Internal", False)
-            if is_internal:
+            bus_protocol = plist_data.get("BusProtocol", "")
+            writable = plist_data.get("WritableVolume", True)
+            if is_internal or bus_protocol == "Disk Image" or writable is False:
                 return None
 
             volume_uuid = (
@@ -179,6 +181,7 @@ class SSDManager:
                 "uuid": volume_uuid,
                 "mount_point": actual_mount,
                 "filesystem": filesystem,
+                "bus_protocol": bus_protocol,
             }
         except Exception as exc:
             logger.debug("Could not get info for %s: %s", mount_point, exc)

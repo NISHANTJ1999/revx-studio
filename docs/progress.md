@@ -25,14 +25,16 @@
 
 ### Verification Evidence (Observed)
 - `ruff check src tests`: **All checks passed** (0 errors).
-- `pytest -v`: **90 passed in 3.93s** covering:
-  - SSD creation, UUID mismatch rejection, unmounted/internal path rejection, disconnect detection, critical storage pause.
+- `pytest -v`: **91 passed in 3.96s** covering:
+  - SSD creation, disk-image/read-only volume filtering, UUID mismatch rejection, unmounted/internal path rejection, disconnect detection, critical storage pause.
   - SQLite job CRUD, state transitions, `incoming_files` idempotency, SHA-256 duplicate tracking, integrity check.
   - Stability checker (stable, disappearing, growing, 0-byte files), AppleDouble filtering, `FootageWatcher` startup scan and live drop detection creating `DAY_001` + `04_EXPORTS/DAY_001/...`.
   - Frozen-job late-file `RECOVERY_FLAGGED` isolation and sequential `DAY_002` creation after `READY_FOR_REVIEW`.
   - FastAPI dashboard routes, `/health`, and text + voice-note submission.
   - FFprobe and synthetic FFmpeg ingestion chronological sorting (`source_order` verified).
-- Live CLI server test (`revx start --port 18765`, `curl /health` -> `200 OK`, `curl /` -> `HTTP 200`, `revx stop`, `revx diag`, `revx status`): passed cleanly.
+- **Physical External SSD Verification (`/Volumes/NISHANT`)**:
+  - `revx setup-ssd /Volumes/NISHANT` initialized `/Volumes/NISHANT/REVX_STUDIO` (`Volume UUID: E1885F6C-F50C-44D1-9CDF-A445C6069AE3`, `494.6 GB free / 931.5 GB total`, `REVX ID: 44236f2d9b4e4f958f2c6c3f91da7c22`).
+  - Live `revx start` -> `FootageWatcher` active on `/Volumes/NISHANT/REVX_STUDIO/01_INCOMING`, `/health` & `/api/status` returned live `NISHANT` status, and `revx stop` + `revx diag` exited cleanly.
 
 ### Platform Observations Recorded
 - Local Homebrew FFmpeg `8.0.1_4` includes `h264_videotoolbox`, `lut3d`, `loudnorm`, `overlay`, and `drawbox`, but omits `drawtext` and `subtitles`/`ass`. Test media generation was adapted cleanly, and Milestone 6 title/caption rendering is planned around PNG/Pillow + `overlay` (or `ffmpeg-full`).
