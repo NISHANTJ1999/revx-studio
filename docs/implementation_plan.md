@@ -1,0 +1,24 @@
+# REVX Studio — Implementation Plan
+
+## Roadmap Across Milestones
+
+| Milestone | Scope | Status |
+|---|---|---|
+| **Milestone 1** | Project foundation, SSD detection & verification, folder structure, SQLite schema, file watcher, local dashboard, CLI lifecycle (`start`/`stop`/`status`/`diag`), Milestone 1 unit + integration tests | **Completed & Verified** |
+| **Milestone 2** | Full automatic ingestion trigger on daily brief freeze, FFprobe metadata enrichment, immutable `source_manifest.json`, chronological sorting, recovery workflow for late files | **Core modules (`ffprobe.py`, `ingestion.py`) tested; full auto-trigger wiring next** |
+| **Milestone 3** | PySceneDetect scene boundaries, adaptive representative frames + contact sheets with clip/time burn-in, OpenCV blur/exposure scoring, audio extraction, local Whisper transcription (`transcript.json` + `.srt`), `720p`/`1080p` proxies | Pending |
+| **Milestone 4** | `agent/claude_editor.py` via official `claude -p --json-schema` CLI, persistent channel & editorial memory YAML configs, voice note Whisper transcription, structured `DAY_NNN_EDIT_PLAN.json` | Pending |
+| **Milestone 5** | Chronological order validator (`source_order[i] <= source_order[i+1]`, ascending intra-clip timestamps), single automated repair retry, asset & path safety checks | Pending |
+| **Milestone 6** | FFmpeg editing engine (`ffmpeg_engine.py`, `timeline_builder.py`, `color_grading.py`, `audio_mixer.py`, `subtitle_renderer.py`, `thumbnail_generator.py`), official DJI D-Log M -> Rec.709 3D LUT, VideoToolbox M4 benchmark, 4K render + 1080p preview | Pending |
+| **Milestone 7** | `quality_control/validator.py` (duration, FPS, resolution, loudness, black frames, silence intervals, SRT check), macOS notifications, failure isolation, retry/resume checkpoints, `launchd` service install | Pending |
+| **Milestone 8** | End-to-end integration test with real DJI Osmo Action 4 D-Log M footage | Pending |
+| **Milestone 9** | 7-day reliability test, storage cleanup guidance, archive drive transfer automation | Pending |
+
+## Milestone 1 Acceptance Criteria (Verified)
+
+1. Internal Mac App Support directories (`database`, `config`, `logs`, `cache`, `recovery`) auto-created.
+2. External SSD verified via `diskutil` + `.revx_volume.json` marker; unmounted/internal/wrong-UUID paths rejected.
+3. Full `REVX_STUDIO` directory hierarchy created on SSD plus per-day `04_EXPORTS/DAY_NNN/{FINAL,PREVIEW,THUMBNAIL,CAPTIONS,METADATA}`.
+4. `FootageWatcher` detects MP4/MOV drops (including `on_moved` and pre-existing startup files), ignores `.DS_Store`/`._*`/`.part` and 0-byte placeholders, and waits for file size stability.
+5. `StudioService` creates sequential `DAY_001`, `DAY_002`, ... jobs in SQLite, prevents duplicate jobs per day, flags late files during frozen jobs as `RECOVERY_FLAGGED`, and pauses on critical disk space (`<20 GB`) or SSD disconnect.
+6. Local dashboard at `http://127.0.0.1:8765` exposes status, SSD capacity, incoming count, error/recovery banners, export path, creative text brief, and in-browser microphone voice recording.

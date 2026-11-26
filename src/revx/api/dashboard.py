@@ -1,0 +1,256 @@
+"""FastAPI dashboard and API for REVX Studio.
+
+Serves the local-only dashboard at http://127.0.0.1:8765 for:
+  - Production status overview and job history
+  - SSD connection status, capacity, and one-click setup
+  - Incoming video tracking and recovery alerts
+  - Daily creative note & in-browser voice-note recording submission
+  - Final export location display
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Callable, Optional
+
+from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from revx.constants import JobState
+from revx.models import SSDStatus
+from revx.storage.database import RevxDatabase
+from revx.storage.file_watcher import is_supported_video_path
+from revx.storage.ssd_manager import SSDManager
+
+logger = logging.getLogger("revx.api.dashboard")
+
+_THIS_DIR = Path(__file__).parent.parent / "dashboard"
+TEMPLATE_DIR = _THIS_DIR / "templates"
+STATIC_DIR = _THIS_DIR / "static"
+
+
+def create_app(
+    db: RevxDatabase,
+    ssd_manager: SSDManager,
+    on_note_submitted: Optional[Callable[[str, str], None]] = None,
+) -> FastAPI:
+    """Create the FastAPI dashboard application."""
+    app = FastAPI(title="REVX Studio", version="0.1.0")
+
+    if STATIC_DIR.exists():
+        app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
+
+    def _count_incoming() -> int:
+        if ssd_manager.incoming_dir and ssd_manager.incoming_dir.exists():
+            return sum(
+                1
+                for f in ssd_manager.incoming_dir.iterdir()
+                if f.is_file() and is_supported_video_path(f)
+            )
+        return 0
+
+    @app.get("/health")
+    async def health():
+        """Local health check endpoint."""
+        ssd_status, ssd_info = ssd_manager.get_status()
+        db_ok = db.check_integrity()
+        return {
+            "status": "ok" if db_ok else "degraded",
+            "database": "ok" if db_ok else "error",
+            "ssd_status": ssd_status.value,
+            "ssd_volume": ssd_info.volume_name if ssd_info else None,
+        }
+
+    @app.get("/", response_class=HTMLResponse)
+    async def dashboard(request: Request):
+        """Main dashboard page."""
+        ssd_status, ssd_info = ssd_manager.get_status()
+        storage = ssd_manager.check_storage()
+        incoming_count = _count_incoming()
+
+        jobs = db.list_jobs(limit=10)
+        active_job = db.get_active_job()
+        latest_job = db.get_latest_job()
+        recovery_files = db.get_recovery_files()
+
+        current_day = "No active job"
+        production_state = "IDLE"
+        progress_msg = "Waiting for footage in 01_INCOMING..."
+        error_msg = None
+        export_path = None
+        tracked_files: list[dict] = []
+
+        display_job = active_job or latest_job
+        if display_job:
+            current_day = display_job["day_id"]
+            production_state = display_job["state"]
+            progress_msg = _state_to_message(display_job["state"])
+            error_msg = display_job.get("error_message")
+            export_path = display_job.get("export_path")
+            tracked_files = db.get_incoming_files(day_id=current_day)
+
+        available_volumes = (
+            ssd_manager.list_external_volumes() if not ssd_manager.is_configured else []
+        )
+
+        needs_note = bool(
+            active_job
+            and active_job["state"] in JobState.OPEN_FOR_FOOTAGE_STATES
+        )
+
+        return templates.TemplateResponse(
+            request,
+            "dashboard.html",
+            {
+                "current_day": current_day,
+                "ssd_configured": ssd_manager.is_configured,
+                "ssd_status": ssd_status.value,
+                "ssd_connected": ssd_status == SSDStatus.CONNECTED,
+                "ssd_volume_name": ssd_info.volume_name if ssd_info else "Not Connected",
+                "ssd_free_gb": f"{storage['free_gb']:.1f}",
+                "ssd_total_gb": f"{storage['total_gb']:.1f}",
+                "storage_status": storage["status"],
+                "storage_message": storage["message"],
+                "incoming_count": incoming_count,
+                "tracked_files": tracked_files,
+                "recovery_files": recovery_files,
+                "production_state": production_state,
+                "progress_msg": progress_msg,
+                "error_msg": error_msg,
+                "export_path": export_path,
+                "jobs": jobs,
+                "active_job": active_job,
+                "needs_note": needs_note,
+                "available_volumes": available_volumes,
+            },
+        )
+
+    @app.post("/submit-note")
+    async def submit_note(
+        creative_note: str = Form(""),
+        voice_note: Optional[UploadFile] = File(None),
+    ):
+        """Submit the daily creative note or recorded voice note."""
+        active_job = db.get_active_job()
+        if not active_job:
+            return RedirectResponse(url="/", status_code=303)
+
+        day_id = active_job["day_id"]
+
+        voice_note_path: Optional[str] = None
+        if voice_note and voice_note.filename:
+            workspace = ssd_manager.workspace_dir
+            if workspace:
+                voice_dir = workspace / "TRANSCRIPTS" / "voice_notes"
+                voice_dir.mkdir(parents=True, exist_ok=True)
+                ext = Path(voice_note.filename).suffix or ".webm"
+                dest = voice_dir / f"{day_id}_voice{ext}"
+                content = await voice_note.read()
+                if content:
+                    dest.write_bytes(content)
+                    voice_note_path = str(dest)
+                    logger.info("Saved voice note: %s (%d bytes)", dest, len(content))
+
+        note_text = creative_note.strip()
+        if not note_text and voice_note_path:
+            note_text = "(Voice note submitted — pending transcription)"
+        elif not note_text:
+            return RedirectResponse(url="/", status_code=303)
+
+        db.set_creative_note(day_id, note_text, voice_note_path=voice_note_path)
+        logger.info("Creative note submitted for %s: %s", day_id, note_text[:100])
+
+        if on_note_submitted:
+            on_note_submitted(day_id, note_text)
+
+        return RedirectResponse(url="/", status_code=303)
+
+    @app.get("/api/status")
+    async def api_status():
+        """JSON status endpoint for dashboard polling and health monitoring."""
+        ssd_status, ssd_info = ssd_manager.get_status()
+        storage = ssd_manager.check_storage()
+        active_job = db.get_active_job()
+        latest_job = db.get_latest_job()
+        recovery_files = db.get_recovery_files()
+
+        return {
+            "ssd": {
+                "configured": ssd_manager.is_configured,
+                "status": ssd_status.value,
+                "volume_name": ssd_info.volume_name if ssd_info else None,
+                "free_gb": storage["free_gb"],
+                "total_gb": storage["total_gb"],
+                "storage_status": storage["status"],
+                "message": storage["message"],
+            },
+            "incoming_files": _count_incoming(),
+            "recovery_flagged": len(recovery_files),
+            "active_job": active_job,
+            "latest_job": latest_job,
+        }
+
+    @app.get("/api/jobs")
+    async def api_jobs():
+        """List production jobs."""
+        return {"jobs": db.list_jobs(limit=50)}
+
+    @app.get("/api/job/{day_id}")
+    async def api_job_detail(day_id: str):
+        """Get details, incoming files, and ingested clips for a specific job."""
+        job = db.get_job(day_id)
+        if not job:
+            return JSONResponse({"error": "Job not found"}, status_code=404)
+        clips = db.get_clips_for_day(day_id)
+        incoming = db.get_incoming_files(day_id=day_id)
+        return {"job": job, "incoming_files": incoming, "clips": clips}
+
+    @app.get("/api/volumes")
+    async def api_volumes():
+        """List available external volumes detected via diskutil."""
+        return {"volumes": ssd_manager.list_external_volumes()}
+
+    @app.post("/api/setup-ssd")
+    async def api_setup_ssd(volume_path: str = Form(...)):
+        """Configure the external SSD and redirect or return JSON."""
+        try:
+            info = ssd_manager.setup_ssd(volume_path)
+            return {
+                "status": "ok",
+                "volume": info.volume_name,
+                "uuid": info.volume_uuid,
+                "free_gb": info.free_gb,
+            }
+        except Exception as exc:
+            return JSONResponse({"status": "error", "message": str(exc)}, status_code=400)
+
+    return app
+
+
+def _state_to_message(state: str) -> str:
+    """Convert a job state to a human-readable progress message."""
+    messages = {
+        JobState.FOOTAGE_DETECTED: "New footage detected, preparing daily job...",
+        JobState.WAITING_FOR_DAILY_NOTE: "Waiting for your daily story note...",
+        JobState.INGESTING: "Ingesting and organizing footage...",
+        JobState.ANALYZING: "Analyzing scenes and extracting frames...",
+        JobState.CLAUDE_PLANNING: "Claude is crafting the edit plan...",
+        JobState.VALIDATING_EDIT_PLAN: "Validating chronological edit plan...",
+        JobState.RENDERING: "Rendering your vlog in 4K...",
+        JobState.QUALITY_CHECK: "Running technical quality checks...",
+        JobState.READY_FOR_REVIEW: "Your vlog is ready for review!",
+        JobState.FAILED_INGEST: "Ingestion failed. Original footage is safe.",
+        JobState.FAILED_ANALYSIS: "Analysis failed. Check logs.",
+        JobState.FAILED_CLAUDE: "Claude planning failed.",
+        JobState.FAILED_RENDER: "Rendering failed. Original footage is safe.",
+        JobState.FAILED_QC: "Quality check failed.",
+        JobState.PAUSED_SSD_DISCONNECTED: "SSD disconnected. Reconnect external SSD to resume.",
+        JobState.WAITING_FOR_CLAUDE_USAGE: "Paused: waiting for Claude usage availability.",
+        JobState.NEEDS_ATTENTION: "Needs attention. Check error banner or logs.",
+    }
+    return messages.get(state, state)

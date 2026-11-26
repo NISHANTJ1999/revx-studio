@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>REVX Studio — Autonomous Vlog Production</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <header>
+        <div class="header-inner">
+            <div class="logo">
+                <h1>REVX<span class="accent">STUDIO</span></h1>
+                <p class="tagline">REVX NOMAD · Local-First Autonomous Vlog Production</p>
+            </div>
+            <div class="header-status">
+                <span class="pill {{ 'pill-ok' if ssd_connected else 'pill-error' }}">
+                    {{ 'SSD Connected' if ssd_connected else ('SSD Disconnected' if ssd_configured else 'SSD Not Configured') }}
+                </span>
+            </div>
+        </div>
+    </header>
+
+    <main>
+        <!-- Status Grid -->
+        <section class="status-grid">
+            <div class="card {{ 'card-ok' if ssd_connected else 'card-error' }}">
+                <h3>External SSD</h3>
+                <div class="status-indicator {{ 'connected' if ssd_connected else 'disconnected' }}">
+                    {{ ssd_volume_name if ssd_connected else ('Disconnected' if ssd_configured else 'Not Configured') }}
+                </div>
+                {% if ssd_connected %}
+                <p class="stat">{{ ssd_free_gb }} GB free / {{ ssd_total_gb }} GB total</p>
+                {% endif %}
+            </div>
+
+            <div class="card">
+                <h3>Current Production Day</h3>
+                <div class="day-number">{{ current_day }}</div>
+                <p class="stat">{{ production_state }}</p>
+            </div>
+
+            <div class="card">
+                <h3>Incoming Videos</h3>
+                <div class="stat-large">{{ incoming_count }}</div>
+                <p class="stat">files in 01_INCOMING</p>
+            </div>
+
+            <div class="card {{ 'card-ok' if production_state == 'READY_FOR_REVIEW' else '' }}">
+                <h3>Production Stage</h3>
+                <div class="production-state">{{ progress_msg }}</div>
+            </div>
+        </section>
+
+        {% if storage_status == 'warning' %}
+        <section class="warning-banner">
+            <p>Warning: {{ storage_message }}</p>
+        </section>
+        {% elif storage_status == 'critical' %}
+        <section class="error-banner">
+            <p>{{ storage_message }}</p>
+        </section>
+        {% endif %}
+
+        {% if error_msg %}
+        <section class="error-banner">
+            <p>Error: {{ error_msg }}</p>
+        </section>
+        {% endif %}
+
+        {% if recovery_files %}
+        <section class="warning-banner">
+            <p>Recovery Queue: {{ recovery_files|length }} file(s) arrived after the active day was frozen and are held safely for controlled recovery.</p>
+        </section>
+        {% endif %}
+
+        {% if export_path %}
+        <section class="export-banner">
+            <p>Export Location: <code>{{ export_path }}</code></p>
+        </section>
+        {% endif %}
+
+        <!-- SSD Setup Helper if unconfigured -->
+        {% if not ssd_configured %}
+        <section class="card card-highlight note-section">
+            <h2>Configure External SSD</h2>
+            <p>Select or enter the mount path of your external SSD (e.g. <code>/Volumes/REVX_SSD</code>).</p>
+            {% if available_volumes %}
+            <div class="volume-list">
+                {% for vol in available_volumes %}
+                <button type="button" class="btn-secondary volume-select-btn" data-path="{{ vol.path }}">
+                    {{ vol.name }} ({{ vol.path }})
+                </button>
+                {% endfor %}
+            </div>
+            {% endif %}
+            <form id="ssd-setup-form" class="inline-form">
+                <input type="text" id="ssd-volume-path" name="volume_path" placeholder="/Volumes/YourExternalSSD" required class="text-input">
+                <button type="submit" class="btn-submit">Initialize SSD</button>
+            </form>
+            <p id="ssd-setup-msg" class="stat"></p>
+        </section>
+        {% endif %}
+
+        <!-- Daily Creative Note & Voice Recording -->
+        {% if needs_note %}
+        <section class="card card-highlight note-section">
+            <h2>What happened today?</h2>
+            <p>Describe the day's ride and main highlight — write a short note or record a voice note below.</p>
+
+            {% if active_job and active_job.creative_note %}
+            <div class="saved-note">
+                <strong>Current saved note:</strong> {{ active_job.creative_note }}
+            </div>
+            {% endif %}
+
+            <form id="daily-note-form" method="post" action="/submit-note" enctype="multipart/form-data">
+                <textarea
+                    name="creative_note"
+                    id="creative-note-input"
+                    placeholder="What happened today and what was the main highlight?"
+                    rows="4"
+                    class="note-input"
+                >{{ active_job.creative_note if active_job and active_job.creative_note else '' }}</textarea>
+
+                <div class="voice-recorder-box">
+                    <div class="recorder-controls">
+                        <button type="button" id="btn-record-voice" class="btn-secondary">
+                            Start Voice Recording
+                        </button>
+                        <button type="button" id="btn-stop-voice" class="btn-secondary" disabled>
+                            Stop Recording
+                        </button>
+                        <span id="recording-status" class="stat">Ready to record</span>
+                    </div>
+                    <audio id="voice-preview" controls style="display:none; margin-top:0.75rem; width:100%;"></audio>
+                </div>
+
+                <div class="note-actions">
+                    <label class="voice-upload">
+                        Or attach an audio file:
+                        <input type="file" id="voice-note-file" name="voice_note" accept="audio/*">
+                    </label>
+                    <button type="submit" class="btn-submit">
+                        Submit Daily Brief
+                    </button>
+                </div>
+            </form>
+        </section>
+        {% endif %}
+
+        <!-- Tracked Files for Current Day -->
+        {% if tracked_files %}
+        <section class="card" style="margin-bottom: 2rem;">
+            <h2>Detected Footage — {{ current_day }}</h2>
+            <table class="jobs-table">
+                <thead>
+                    <tr>
+                        <th>Filename</th>
+                        <th>Size</th>
+                        <th>Status</th>
+                        <th>Detected</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for f in tracked_files %}
+                    <tr>
+                        <td><code>{{ f.filename }}</code></td>
+                        <td>{{ "%.1f" | format(f.size_bytes / (1024 * 1024)) }} MB</td>
+                        <td><span class="state-badge">{{ f.status }}</span></td>
+                        <td>{{ f.detected_at[:19] }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </section>
+        {% endif %}
+
+        <!-- Job History -->
+        {% if jobs %}
+        <section class="card">
+            <h2>Production History</h2>
+            <table class="jobs-table">
+                <thead>
+                    <tr>
+                        <th>Day</th>
+                        <th>Status</th>
+                        <th>Clips</th>
+                        <th>Duration</th>
+                        <th>Daily Note</th>
+                        <th>Updated</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for job in jobs %}
+                    <tr class="{{ 'active-row' if active_job and job.day_id == active_job.day_id else '' }}">
+                        <td><strong>{{ job.day_id }}</strong></td>
+                        <td><span class="state-badge state-{{ job.state | lower }}">{{ job.state }}</span></td>
+                        <td>{{ job.clip_count }}</td>
+                        <td>{{ "%.0f" | format(job.total_duration) }}s</td>
+                        <td>{{ (job.creative_note[:50] + '...') if job.creative_note and job.creative_note|length > 50 else (job.creative_note or '—') }}</td>
+                        <td>{{ job.updated_at[:19] }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </section>
+        {% endif %}
+    </main>
+
+    <footer>
+        <p>REVX Studio v0.1.0 · REVX NOMAD · Local-first autonomous production</p>
+        <p>Local Dashboard: <code>http://127.0.0.1:8765</code></p>
+    </footer>
+
+    <script src="/static/js/app.js"></script>
+</body>
+</html>
