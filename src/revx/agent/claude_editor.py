@@ -22,6 +22,7 @@ from typing import Callable, Optional
 from pydantic import ValidationError
 
 from revx.agent.memory import EditorialMemoryManager
+from revx.agent.plan_validator import EditPlanValidator
 from revx.config.loader import load_all_editorial_configs
 from revx.constants import SUPPORTED_AUDIO_ASSET_EXTENSIONS, JobState
 from revx.models import (
@@ -72,76 +73,15 @@ def validate_edit_plan_against_manifest(
     available_music_files: set[str],
     day_id: str,
 ) -> list[str]:
-    """Independently validate an EditPlan against trusted local manifest and chronology.
-
-    Returns:
-        List of human-readable validation error strings (empty if valid).
-    """
-    errors: list[str] = []
-    if plan.day_id != day_id:
-        errors.append(f"day_id mismatch: expected {day_id}, got {plan.day_id}")
-
-    clip_map = {c.clip_id: c for c in source_clips}
-    if not plan.segment_sequence:
-        errors.append("segment_sequence must contain at least one segment")
-        return errors
-
-    prev_order = -1
-    prev_clip_id: Optional[str] = None
-    prev_end_time = -1.0
-
-    for idx, seg in enumerate(plan.segment_sequence, start=1):
-        clip = clip_map.get(seg.source_clip_id)
-        if clip is None:
-            errors.append(f"Segment {idx}: unknown source_clip_id '{seg.source_clip_id}'")
-            continue
-
-        if seg.source_order != clip.source_order:
-            errors.append(
-                f"Segment {idx}: source_order {seg.source_order} does not match manifest order "
-                f"{clip.source_order} for {seg.source_clip_id}"
-            )
-
-        if seg.source_order < prev_order:
-            errors.append(
-                f"Segment {idx}: chronological violation ({seg.source_order} < {prev_order})"
-            )
-
-        if seg.source_clip_id == prev_clip_id and seg.start_time < prev_end_time - 1e-6:
-            errors.append(
-                f"Segment {idx}: intra-clip timestamp violation on {seg.source_clip_id} "
-                f"(start_time {seg.start_time} < previous end_time {prev_end_time})"
-            )
-
-        if seg.end_time > clip.duration_seconds + 0.05:
-            errors.append(
-                f"Segment {idx}: end_time {seg.end_time} exceeds clip duration "
-                f"{clip.duration_seconds:.2f}s for {seg.source_clip_id}"
-            )
-
-        prev_order = seg.source_order
-        prev_clip_id = seg.source_clip_id
-        prev_end_time = seg.end_time
-
-    # Opening must draw from earliest available chronological footage
-    if source_clips:
-        earliest_order = min(c.source_order for c in source_clips)
-        first_seg = plan.segment_sequence[0]
-        if first_seg.source_order > earliest_order + 1 and len(source_clips) > 2:
-            errors.append(
-                f"Opening segment uses source_order {first_seg.source_order}; "
-                f"expected earliest chronological footage (order {earliest_order})"
-            )
-
-    # Music tracks must be locally licensed assets only
-    if plan.music_selection.enabled:
-        for cue in plan.music_selection.cues:
-            if cue.track_filename not in available_music_files:
-                errors.append(
-                    f"Unapproved or missing local music track: '{cue.track_filename}'"
-                )
-
-    return errors
+    """Independently validate an EditPlan via the authoritative EditPlanValidator."""
+    validator = EditPlanValidator()
+    result = validator.validate(
+        plan=plan,
+        source_clips=source_clips,
+        available_music_files=available_music_files,
+        day_id=day_id,
+    )
+    return result.errors
 
 
 class ClaudeEditor:

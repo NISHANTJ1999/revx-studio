@@ -213,6 +213,7 @@ class TestDashboardRoutes:
             transcriber=Transcriber(backend=_MiniWhisper()),
             generate_proxies=False,
             auto_plan=False,
+            auto_render=False,
         )
         app = create_app(db=db, ssd_manager=ssd_manager, service=service)
         svc_client = TestClient(app)
@@ -298,6 +299,7 @@ class TestDashboardRoutes:
             transcriber=Transcriber(backend=_MiniWhisper()),
             generate_proxies=False,
             auto_plan=False,
+            auto_render=False,
             claude_editor=editor,
         )
         app = create_app(db=db, ssd_manager=ssd_manager, service=service)

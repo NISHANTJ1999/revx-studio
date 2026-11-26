@@ -265,7 +265,8 @@ main {
     border: 1px solid var(--border);
 }
 
-.state-badge.state-ready_for_review { background: var(--success); color: #000; border-color: var(--success); }
+.state-badge.state-ready_for_review,
+.state-badge.state-rendered { background: var(--success); color: #000; border-color: var(--success); }
 .state-badge.state-plan_ready { background: var(--success); color: #000; border-color: var(--success); }
 .state-badge.state-analyzed { background: #2d8cff; color: #fff; border-color: #2d8cff; }
 .state-badge.state-analyzing,

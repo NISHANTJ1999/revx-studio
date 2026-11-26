@@ -158,6 +158,7 @@ class TestMilestone4AutonomousPlanning:
             transcriber=Transcriber(backend=_RideWhisperStub()),
             generate_proxies=False,
             auto_plan=True,
+            auto_render=False,
             claude_editor=editor,
         )
 

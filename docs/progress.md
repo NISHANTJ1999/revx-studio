@@ -92,7 +92,34 @@
 - `pytest -v --tb=short`: **131 passed in 7.06s**, including [test_claude_editor.py](file:///Users/nishantjambhulkar/code/revx-studio/tests/unit/test_claude_editor.py), [test_milestone4_planning.py](file:///Users/nishantjambhulkar/code/revx-studio/tests/integration/test_milestone4_planning.py), and dashboard edit-plan tests in [test_dashboard.py](file:///Users/nishantjambhulkar/code/revx-studio/tests/unit/test_dashboard.py).
 
 ### Next Step
-- **Milestone 5**: Dedicated chronological & asset-integrity edit-plan validator (`src/revx/agent/plan_validator.py`) with exhaustive timeline overlap, duration budget, frame-rate retiming eligibility, and repair-feedback diagnostics before rendering.
+- **Milestone 5 & Milestone 6**: Chronological plan validator, deterministic timeline builder, DJI D-Log M color grading, audio mixing/ducking, Pillow subtitle/title overlay plates, thumbnail extraction, and 4K VideoToolbox FFmpeg rendering engine.
+
+---
+
+## Milestone 5 & Milestone 6: Plan Validator, Timeline Builder & FFmpeg 4K Rendering Engine
+
+**Status**: Verified & Complete (2026-11-26)
+
+### What Was Built
+- **Chronological Plan Validator** (`src/revx/agent/plan_validator.py`):
+  - Enforces matching `day_id`, immutable manifest version, strict non-decreasing `source_order`, ascending intra-clip `[start_time, end_time]` windows with zero overlap, earliest-footage opening guard, playback speed bounds `[0.4, 2.0]`, slow-mo FPS suitability checks, and approved local music file verification.
+- **Timeline Execution Builder** (`src/revx/editor/timeline_builder.py`):
+  - Produces deterministic `DAY_NNN_TIMELINE.json` mapping `EditPlan` + `SourceManifest` + `DayTranscript` + `05_ASSETS/` into final timeline coordinates (`crossfade` overlap accounting, dialogue subtitle cue projection, merged speech-ducking intervals, and strict `apply_dlog_m_lut=False` on Rec.709 clips).
+- **M4 Hardware Benchmark & Official DJI LUT**:
+  - Benchmarked M4 `h264_videotoolbox` (`35M`, `bt709`) vs `libx264` (`medium`, `crf=18`) on 6s `3840x2160` 30fps: `h264_videotoolbox` completed in **3.175s (1.89x realtime)** vs `libx264` **3.609s (1.66x realtime)**.
+  - Downloaded official DJI Osmo Action 4 `DJI_Osmo_Action4_DLogM_to_Rec709.cube` (`1,042,315` bytes, `LUT_3D_SIZE 33`) onto `/Volumes/NISHANT/REVX_STUDIO/05_ASSETS/LUTS/` and verified with `ffmpeg -vf lut3d=...`.
+- **FFmpeg Editing & Rendering Engine** (`src/revx/editor/{color_grading,audio_mixer,subtitle_renderer,thumbnail_generator,ffmpeg_engine}.py`):
+  - Per-clip normalization supporting mixed 10-bit D-Log M + 8-bit Rec.709 + high-FPS slow-mo + silent/no-audio clips (synthesizing `anullsrc` cleanly).
+  - Non-linear stitching (`cut`, `xfade`/`acrossfade`, boundary `dip_to_black`), local music mixing with automatic speech-interval ducking, EBU R128 `loudnorm` (`-14 LUFS`, `-1 dBTP`), Pillow transparent RGBA overlay plates (titles, subtitles, closing caption), `setparams` + `h264_metadata` Rec.709 VUI tagging for VideoToolbox (`libx264` fallback), `1080p` preview transcode, `.srt` output, and highlight JPEG thumbnail.
+- **Coordinator & Dashboard Integration** (`src/revx/constants.py`, `src/revx/service.py`, `src/revx/api/dashboard.py`, `src/revx/dashboard/`):
+  - Added `JobState.RENDERED`, automated `PLAN_READY -> RENDERING -> RENDERED` pipeline in `StudioService`, manual `POST /job/{day_id}/render` trigger, and `/api/job/{day_id}/{render-report,srt,thumbnail}` endpoints + UI summary card.
+
+### Verification Evidence (Observed)
+- `ruff check src tests`: **All checks passed** (0 errors).
+- `pytest -v --tb=short`: **139 passed in 12.68s**, zero failures, including [test_milestone5_timeline.py](file:///Users/nishantjambhulkar/code/revx-studio/tests/unit/test_milestone5_timeline.py), [test_milestone6_editor_units.py](file:///Users/nishantjambhulkar/code/revx-studio/tests/unit/test_milestone6_editor_units.py), and real 4K VideoToolbox + 1080p Preview + LUT + Audio + Subtitle end-to-end rendering in [test_milestone6_rendering.py](file:///Users/nishantjambhulkar/code/revx-studio/tests/integration/test_milestone6_rendering.py).
+
+### Next Step
+- **Milestone 7**: Technical quality control gate (`quality_control/validator.py`), macOS `osascript` completion/error notifications, `launchd` service install, and end-to-end review gating (`RENDERED -> QUALITY_CHECK -> READY_FOR_REVIEW`).
 
 ---
 

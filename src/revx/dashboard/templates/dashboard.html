@@ -46,7 +46,7 @@
                 <p class="stat">files in 01_INCOMING</p>
             </div>
 
-            <div class="card {{ 'card-ok' if production_state in ('READY_FOR_REVIEW', 'INGESTED', 'ANALYZED', 'PLAN_READY') else '' }}">
+            <div class="card {{ 'card-ok' if production_state in ('READY_FOR_REVIEW', 'INGESTED', 'ANALYZED', 'PLAN_READY', 'RENDERED') else '' }}">
                 <h3>Production Stage</h3>
                 <div class="production-state">{{ progress_msg }}</div>
             </div>
@@ -217,6 +217,11 @@
                     {% endfor %}
                 </tbody>
             </table>
+            {% if can_render %}
+            <form method="post" action="/job/{{ current_day }}/render" style="margin-top: 1rem;">
+                <button type="submit" class="btn-submit">Render 4K & 1080p Export</button>
+            </form>
+            {% endif %}
         </section>
         {% elif can_retry_plan %}
         <section class="card card-highlight" style="margin-bottom: 2rem;">
@@ -227,6 +232,29 @@
             <form method="post" action="/job/{{ current_day }}/plan">
                 <button type="submit" class="btn-submit">Generate / Resume Claude Edit Plan</button>
             </form>
+        </section>
+        {% endif %}
+
+        <!-- Rendered Output Summary (Milestone 6) -->
+        {% if render_report %}
+        <section class="card card-ok" style="margin-bottom: 2rem;">
+            <h2>Rendered Vlog Output — {{ current_day }}</h2>
+            <p class="stat" style="margin-bottom: 0.75rem;">
+                {{ render_report.resolution }} @ {{ render_report.fps }}fps ·
+                {{ "%.1f" | format(render_report.duration_seconds) }}s ·
+                {{ "%.1f" | format(render_report.file_size_bytes / (1024 * 1024)) }} MB ·
+                Encoder: <code>{{ render_report.encoder_used }}</code> ·
+                <a href="/api/job/{{ current_day }}/render-report" style="color: var(--accent);">Render JSON</a> ·
+                <a href="/api/job/{{ current_day }}/srt" style="color: var(--accent);">SRT Captions</a>
+            </p>
+            {% if has_thumbnail %}
+            <div style="margin-bottom: 1rem;">
+                <img src="/api/job/{{ current_day }}/thumbnail" alt="Highlight thumbnail {{ current_day }}" style="max-width: 520px; width: 100%; border-radius: 8px; border: 1px solid var(--border);">
+            </div>
+            {% endif %}
+            <p class="stat">Final 4K MP4: <code>{{ render_report.final_video_path }}</code></p>
+            <p class="stat">1080p Preview: <code>{{ render_report.preview_video_path }}</code></p>
+            <p class="stat">Captions SRT: <code>{{ render_report.srt_path }}</code></p>
         </section>
         {% endif %}
 

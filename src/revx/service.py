@@ -22,6 +22,7 @@ from revx.constants import (
     DEFAULT_STABILITY_SECONDS,
     JobState,
 )
+from revx.editor.ffmpeg_engine import FFmpegEngine, RenderResult
 from revx.ingestion import IngestionError, IngestionPipeline
 from revx.media.analyzer import AnalysisError, MediaAnalyzer
 from revx.media.transcriber import Transcriber
@@ -49,6 +50,8 @@ class StudioService:
         generate_proxies: bool = True,
         auto_plan: bool = True,
         claude_editor: Optional[ClaudeEditor] = None,
+        auto_render: bool = True,
+        ffmpeg_engine: Optional[FFmpegEngine] = None,
     ):
         self.db = db
         self.ssd = ssd_manager
@@ -61,6 +64,8 @@ class StudioService:
         self._generate_proxies = generate_proxies
         self.auto_plan = auto_plan
         self._claude_editor = claude_editor
+        self.auto_render = auto_render
+        self._ffmpeg_engine = ffmpeg_engine
 
         self._lock = threading.RLock()
         self._watcher: Optional[FootageWatcher] = None
@@ -274,6 +279,8 @@ class StudioService:
                         self.run_analysis(day_id)
                         if self.auto_plan:
                             self.run_planning(day_id)
+                            if self.auto_render:
+                                self.run_rendering(day_id)
 
             updated = self.db.get_job(day_id)
             assert updated is not None
@@ -286,6 +293,8 @@ class StudioService:
                 self.run_analysis(day_id)
                 if self.auto_plan:
                     self.run_planning(day_id)
+                    if self.auto_render:
+                        self.run_rendering(day_id)
         except Exception:
             logger.exception("Background pipeline failed for %s", day_id)
 
@@ -354,6 +363,16 @@ class StudioService:
                 assets_dir=self.ssd.assets_dir,
             )
             return editor.create_edit_plan(day_id)
+
+    def run_rendering(self, day_id: str) -> RenderResult:
+        """Execute Milestone 6 FFmpeg rendering for a planned day."""
+        with self._lock:
+            self.ssd.verify_ssd()
+            engine = self._ffmpeg_engine or FFmpegEngine(
+                db=self.db,
+                ssd_manager=self.ssd,
+            )
+            return engine.render_day(day_id)
 
     # ── Controlled Recovery for Late-Arriving Footage ─────────────
 

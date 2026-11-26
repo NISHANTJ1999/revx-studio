@@ -20,6 +20,7 @@ dependencies = [
     "scenedetect>=0.6.4",
     "faster-whisper>=1.1.0",
     "pyyaml>=6.0",
+    "pillow>=10.0.0",
 ]
 
 [project.optional-dependencies]

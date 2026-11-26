@@ -95,6 +95,8 @@ def create_app(
         analysis_summary: Optional[dict] = None
         contact_sheet_indices: list[int] = []
         edit_plan: Optional[dict] = None
+        render_report: Optional[dict] = None
+        has_thumbnail = False
 
         display_job = active_job or latest_job
         if display_job:
@@ -116,6 +118,11 @@ def create_app(
             plan_path = meta.get("edit_plan_path")
             if plan_path and Path(plan_path).exists():
                 edit_plan = json.loads(Path(plan_path).read_text(encoding="utf-8"))
+            report_path = meta.get("render_report_path")
+            if report_path and Path(report_path).exists():
+                render_report = json.loads(Path(report_path).read_text(encoding="utf-8"))
+                thumb_p = render_report.get("thumbnail_path")
+                has_thumbnail = bool(thumb_p and Path(thumb_p).exists())
 
         available_volumes = (
             ssd_manager.list_external_volumes() if not ssd_manager.is_configured else []
@@ -152,6 +159,10 @@ def create_app(
                     JobState.FAILED_CLAUDE,
                     JobState.WAITING_FOR_CLAUDE_USAGE,
                 ),
+                "render_report": render_report,
+                "has_thumbnail": has_thumbnail,
+                "can_render": edit_plan is not None
+                and production_state in (JobState.PLAN_READY, JobState.FAILED_RENDER),
                 "recovery_files": recovery_files,
                 "production_state": production_state,
                 "progress_msg": progress_msg,
@@ -350,6 +361,46 @@ def create_app(
             threading.Thread(target=_run, daemon=True, name=f"plan-{day_id}").start()
         return RedirectResponse(url="/", status_code=303)
 
+    @app.get("/api/job/{day_id}/render-report")
+    async def api_job_render_report(day_id: str):
+        """Return Milestone 6 render report JSON for day_id."""
+        meta = db.get_job_metadata(day_id)
+        report_path = meta.get("render_report_path")
+        if report_path and Path(report_path).exists():
+            return json.loads(Path(report_path).read_text(encoding="utf-8"))
+        return JSONResponse({"error": "Render report not generated yet"}, status_code=404)
+
+    @app.get("/api/job/{day_id}/srt")
+    async def api_job_srt(day_id: str):
+        """Serve the rendered timeline-aligned SRT captions file for day_id."""
+        meta = db.get_job_metadata(day_id)
+        srt_path = meta.get("srt_path")
+        if srt_path and Path(srt_path).exists():
+            return FileResponse(path=str(srt_path), media_type="text/plain; charset=utf-8")
+        return JSONResponse({"error": "SRT captions not generated yet"}, status_code=404)
+
+    @app.get("/api/job/{day_id}/thumbnail")
+    async def api_job_thumbnail(day_id: str):
+        """Serve the rendered highlight thumbnail JPEG for day_id."""
+        meta = db.get_job_metadata(day_id)
+        thumb_path = meta.get("thumbnail_path")
+        if thumb_path and Path(thumb_path).exists():
+            return FileResponse(path=str(thumb_path), media_type="image/jpeg")
+        return JSONResponse({"error": "Thumbnail not generated yet"}, status_code=404)
+
+    @app.post("/job/{day_id}/render")
+    async def trigger_job_render(day_id: str):
+        """Trigger or retry Milestone 6 FFmpeg rendering without re-planning."""
+        if service is not None:
+            def _run() -> None:
+                try:
+                    service.run_rendering(day_id)
+                except Exception:
+                    logger.exception("Manual render failed for %s", day_id)
+
+            threading.Thread(target=_run, daemon=True, name=f"render-{day_id}").start()
+        return RedirectResponse(url="/", status_code=303)
+
     @app.get("/api/volumes")
     async def api_volumes():
         """List available external volumes detected via diskutil."""
@@ -383,10 +434,9 @@ def _state_to_message(state: str) -> str:
         JobState.ANALYZED: "Local media analysis & storyboard complete — ready for Claude.",
         JobState.CLAUDE_PLANNING: "Claude Code CLI is crafting the chronological edit plan...",
         JobState.VALIDATING_EDIT_PLAN: "Validating chronological edit plan and safety constraints...",
-        JobState.PLAN_READY: "Validated edit plan ready — awaiting FFmpeg rendering.",
-        JobState.CLAUDE_PLANNING: "Claude is crafting the edit plan...",
-        JobState.VALIDATING_EDIT_PLAN: "Validating chronological edit plan...",
+        JobState.PLAN_READY: "Validated edit plan ready — starting FFmpeg render.",
         JobState.RENDERING: "Rendering your vlog in 4K...",
+        JobState.RENDERED: "4K & 1080p renders complete — awaiting final quality check.",
         JobState.QUALITY_CHECK: "Running technical quality checks...",
         JobState.READY_FOR_REVIEW: "Your vlog is ready for review!",
         JobState.FAILED_INGEST: "Ingestion failed. Original footage is safe.",

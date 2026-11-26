@@ -16,8 +16,10 @@ REVX Studio is a local-first autonomous video production system for macOS Apple 
 
 - **Host**: macOS `27.2.1` on Apple M4 (`228 GiB` internal disk, `72 GiB` available)
 - **Python**: `3.14.3` via `uv 0.10.4`
-- **FFmpeg / FFprobe**: `8.0.1` (`/opt/homebrew/bin/ffmpeg`, `/opt/homebrew/bin/ffprobe`) with `h264_videotoolbox`, `hevc_videotoolbox`, `lut3d`, `loudnorm`, `overlay`
-  - *Platform Note*: Default Homebrew FFmpeg `8.0.1_4` does **not** include `drawtext` / `libass` (`subtitles`). Title cards and burned-in captions in Milestone 6 will either use rendered PNG/Pillow image overlays via `overlay` or `homebrew-ffmpeg/ffmpeg/ffmpeg` (`ffmpeg-full`).
+- **FFmpeg / FFprobe**: `8.0.1` (`/opt/homebrew/bin/ffmpeg`, `/opt/homebrew/bin/ffprobe`) with `h264_videotoolbox`, `hevc_videotoolbox`, `lut3d`, `loudnorm`, `overlay`, `setparams`, `h264_metadata` bitstream filter
+  - *M4 VideoToolbox 4K Benchmark*: `h264_videotoolbox` (`35M`, `bt709`) encoded 6s `3840x2160` 30fps in **3.175s (1.89x realtime)** vs `libx264` (`medium`, `crf=18`) **3.609s (1.66x realtime)**; `FFmpegEngine` defaults to `h264_videotoolbox` with `libx264` fallback.
+  - *Platform Note*: Default Homebrew FFmpeg `8.0.1_4` omits `drawtext` / `libass` (`subtitles`). Milestone 6 renders crisp transparent RGBA PNG plates via Pillow and composites them cleanly with FFmpeg's `overlay` filter while outputting standalone `.srt` captions.
+  - *DJI LUT*: Official DJI Osmo Action 4 `D-Log M -> Rec.709` `.cube` LUT (`1,042,315` bytes, `LUT_3D_SIZE 33`) installed at `05_ASSETS/LUTS/DJI_Osmo_Action4_DLogM_to_Rec709.cube`.
 - **Claude Code CLI**: `/Users/nishantjambhulkar/.local/bin/claude` (`2.1.185`), supporting `-p/--print`, `--output-format json`, and `--json-schema`.
 
 ## Storage Layout
@@ -90,6 +92,13 @@ REVX_STUDIO/
 | `config/loader.py` | M4 | Loads permanent YAML configs (`config/*.yaml`) with optional user overrides |
 | `agent/memory.py` | M4 | Summarized persistent editorial memory (`editorial_memory.json`) across 365 days |
 | `agent/claude_editor.py` | M4 | Invokes official `claude -p --output-format json --json-schema` CLI, enforces max 1 repair retry, saves validated `DAY_NNN_EDIT_PLAN.json` |
+| `agent/plan_validator.py` | M5 | Deterministic chronological, manifest, asset, playback-speed, slow-mo FPS, and timeline validation (`EditPlanValidator`) |
+| `editor/timeline_builder.py` | M5 | Resolves `EditPlan` + `SourceManifest` + `DayTranscript` into FFmpeg-ready `ExecutionTimeline` (`DAY_NNN_TIMELINE.json`) |
+| `editor/color_grading.py` | M6 | Per-clip DJI D-Log M -> Rec.709 3D LUT application (strictly skipped for Rec.709), conservative clamping, Rec.709 VUI/container flags |
+| `editor/audio_mixer.py` | M6 | `atempo` retiming chains, engine/dialogue priority balance, speech-aware music ducking, EBU R128 `loudnorm`, `audio_mix_report.json` |
+| `editor/subtitle_renderer.py` | M6 | Standalone `.srt` writer + Pillow transparent RGBA title, burned-in subtitle, and closing caption PNG plates |
+| `editor/thumbnail_generator.py` | M6 | Highlight frame extraction + `REVX NOMAD` corner badge stamping (`DAY_NNN_THUMBNAIL.jpg`) |
+| `editor/ffmpeg_engine.py` | M6 | Full non-linear 4K VideoToolbox + 1080p preview renderer with `xfade`/cut/`dip_to_black` assembly and automatic `libx264` fallback |
 | `notifications.py` | M7 | Native macOS `osascript` notifications |
 
 ## Production Job State Machine
@@ -100,7 +109,7 @@ FOOTAGE_DETECTED ─▶ WAITING_FOR_DAILY_NOTE ─▶ INGESTING ─▶ ANALYZING
         ▼                                                       ▼
 PAUSED_SSD_DISCONNECTED ◀─────────────────────────────── CLAUDE_PLANNING
                                                                 │
-READY_FOR_REVIEW ◀─ QUALITY_CHECK ◀─ RENDERING ◀─ VALIDATING_EDIT_PLAN
+READY_FOR_REVIEW ◀─ QUALITY_CHECK ◀─ RENDERED ◀─ RENDERING ◀─ PLAN_READY ◀─ VALIDATING_EDIT_PLAN
 ```
 
 Late-arriving files detected while an active job is in a frozen state (`INGESTING` through `QUALITY_CHECK`) are isolated in `incoming_files` with `status = 'RECOVERY_FLAGGED'` rather than mixed into the active day or prematurely starting a new day.
