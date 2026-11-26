@@ -67,8 +67,12 @@ class TestMilestone1EndToEnd:
             for sub in EXPORT_SUBDIRS:
                 assert (day_exports / sub).exists()
 
-            # Submit daily note through coordinator
-            updated = service.submit_daily_note("DAY_001", "Sunset ride through the canyon")
+            # Submit daily note through coordinator (Milestone 1 persistence check)
+            updated = service.submit_daily_note(
+                "DAY_001",
+                "Sunset ride through the canyon",
+                auto_ingest=False,
+            )
             assert updated["creative_note"] == "Sunset ride through the canyon"
         finally:
             service.stop()

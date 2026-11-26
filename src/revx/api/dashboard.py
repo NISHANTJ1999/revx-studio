@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -91,6 +91,8 @@ def create_app(
         tracked_files: list[dict] = []
         ingested_clips: list[dict] = []
         manifest_path: Optional[str] = None
+        analysis_summary: Optional[dict] = None
+        contact_sheet_indices: list[int] = []
 
         display_job = active_job or latest_job
         if display_job:
@@ -103,6 +105,12 @@ def create_app(
             ingested_clips = db.get_clips_for_day(current_day)
             meta = db.get_job_metadata(current_day)
             manifest_path = meta.get("manifest_path")
+            summary_path = meta.get("analysis_summary_path")
+            if summary_path and Path(summary_path).exists():
+                analysis_summary = json.loads(Path(summary_path).read_text(encoding="utf-8"))
+                contact_sheet_indices = list(
+                    range(1, len(analysis_summary.get("contact_sheets", [])) + 1)
+                )
 
         available_volumes = (
             ssd_manager.list_external_volumes() if not ssd_manager.is_configured else []
@@ -130,6 +138,8 @@ def create_app(
                 "tracked_files": tracked_files,
                 "ingested_clips": ingested_clips,
                 "manifest_path": manifest_path,
+                "analysis_summary": analysis_summary,
+                "contact_sheet_indices": contact_sheet_indices,
                 "recovery_files": recovery_files,
                 "production_state": production_state,
                 "progress_msg": progress_msg,
@@ -264,6 +274,48 @@ def create_app(
             return json.loads(Path(manifest_path).read_text(encoding="utf-8"))
         return JSONResponse({"error": "Manifest not generated yet"}, status_code=404)
 
+    @app.get("/api/job/{day_id}/analysis")
+    async def api_job_analysis(day_id: str):
+        """Return Milestone 3 analysis summary and media catalog for day_id."""
+        job = db.get_job(day_id)
+        if not job:
+            return JSONResponse({"error": "Job not found"}, status_code=404)
+        meta = db.get_job_metadata(day_id)
+        summary_path = meta.get("analysis_summary_path")
+        if not summary_path or not Path(summary_path).exists():
+            return JSONResponse({"error": "Analysis not generated yet"}, status_code=404)
+        summary = json.loads(Path(summary_path).read_text(encoding="utf-8"))
+        catalog_path = summary.get("media_catalog_path")
+        catalog = (
+            json.loads(Path(catalog_path).read_text(encoding="utf-8"))
+            if catalog_path and Path(catalog_path).exists()
+            else None
+        )
+        return {"summary": summary, "media_catalog": catalog}
+
+    @app.get("/api/job/{day_id}/transcript")
+    async def api_job_transcript(day_id: str):
+        """Return Milestone 3 Whisper transcript JSON for day_id."""
+        meta = db.get_job_metadata(day_id)
+        tr_path = meta.get("transcript_path")
+        if tr_path and Path(tr_path).exists():
+            return json.loads(Path(tr_path).read_text(encoding="utf-8"))
+        return JSONResponse({"error": "Transcript not generated yet"}, status_code=404)
+
+    @app.get("/api/job/{day_id}/contact-sheet/{sheet_num}")
+    async def api_job_contact_sheet(day_id: str, sheet_num: int):
+        """Serve a generated storyboard contact sheet JPEG for day_id."""
+        if sheet_num < 1:
+            return JSONResponse({"error": "Invalid sheet number"}, status_code=400)
+        workspace = ssd_manager.workspace_dir
+        if not workspace:
+            return JSONResponse({"error": "SSD disconnected"}, status_code=503)
+        frames_dir = (workspace / "FRAMES" / day_id).resolve()
+        sheet_path = (frames_dir / f"contact_sheet_{sheet_num:03d}.jpg").resolve()
+        if sheet_path.parent != frames_dir or not sheet_path.exists():
+            return JSONResponse({"error": "Contact sheet not found"}, status_code=404)
+        return FileResponse(path=str(sheet_path), media_type="image/jpeg")
+
     @app.get("/api/volumes")
     async def api_volumes():
         """List available external volumes detected via diskutil."""
@@ -293,7 +345,8 @@ def _state_to_message(state: str) -> str:
         JobState.WAITING_FOR_DAILY_NOTE: "Waiting for your daily story note...",
         JobState.INGESTING: "Ingesting, hashing, and sorting footage chronologically...",
         JobState.INGESTED: "Footage ingested and chronological manifest verified.",
-        JobState.ANALYZING: "Analyzing scenes and extracting frames...",
+        JobState.ANALYZING: "Analyzing scenes, quality, frames, and local Whisper transcripts...",
+        JobState.ANALYZED: "Local media analysis & storyboard complete — ready for Claude.",
         JobState.CLAUDE_PLANNING: "Claude is crafting the edit plan...",
         JobState.VALIDATING_EDIT_PLAN: "Validating chronological edit plan...",
         JobState.RENDERING: "Rendering your vlog in 4K...",

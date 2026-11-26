@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 
 from revx.api.dashboard import create_app
 from revx.constants import JobState
-from revx.models import IncomingFile
+from revx.media.transcriber import Transcriber
+from revx.models import IncomingFile, TranscriptSegment
 from revx.service import StudioService
 from tests.fixtures.generate_media import generate_test_clip
 
@@ -107,7 +108,7 @@ class TestDashboardRoutes:
         assert resp.json()["status"] == "error"
 
     def test_submit_note_with_service_triggers_ingestion_and_manifest(self, db, ssd_manager):
-        service = StudioService(db=db, ssd_manager=ssd_manager)
+        service = StudioService(db=db, ssd_manager=ssd_manager, auto_analyze=False)
         app = create_app(db=db, ssd_manager=ssd_manager, service=service)
         svc_client = TestClient(app)
 
@@ -190,3 +191,49 @@ class TestDashboardRoutes:
         assert day2 is not None
         assert day2["state"] == JobState.WAITING_FOR_DAILY_NOTE
         assert day2["clip_count"] == 1
+
+    def test_dashboard_serves_analysis_transcript_and_contact_sheet(self, db, ssd_manager):
+        class _MiniWhisper:
+            def transcribe_wav(self, wav_path, clip_id):
+                return "en", [
+                    TranscriptSegment(
+                        segment_id=f"{clip_id}_T001",
+                        clip_id=clip_id,
+                        start_time=0.0,
+                        end_time=0.8,
+                        text="Testing canyon audio",
+                        language="en",
+                    )
+                ]
+
+        service = StudioService(
+            db=db,
+            ssd_manager=ssd_manager,
+            auto_analyze=True,
+            transcriber=Transcriber(backend=_MiniWhisper()),
+            generate_proxies=False,
+        )
+        app = create_app(db=db, ssd_manager=ssd_manager, service=service)
+        svc_client = TestClient(app)
+
+        clip_path = ssd_manager.incoming_dir / "DJI_20261126093000_0001_D.MP4"
+        generate_test_clip(clip_path, duration=1.5, resolution="320x240")
+        day_id = service.handle_incoming_file(
+            IncomingFile(
+                filename=clip_path.name,
+                filepath=clip_path,
+                size_bytes=clip_path.stat().st_size,
+                is_stable=True,
+            )
+        )
+        service.submit_daily_note(day_id, "Canyon ride test", run_async=False, auto_ingest=True)
+
+        assert svc_client.get(f"/api/job/{day_id}/analysis").status_code == 200
+        assert svc_client.get(f"/api/job/{day_id}/transcript").status_code == 200
+        sheet_resp = svc_client.get(f"/api/job/{day_id}/contact-sheet/1")
+        assert sheet_resp.status_code == 200
+        assert sheet_resp.headers["content-type"] == "image/jpeg"
+
+        page = svc_client.get("/")
+        assert "Local Media Intelligence" in page.text
+        assert f"/api/job/{day_id}/contact-sheet/1" in page.text

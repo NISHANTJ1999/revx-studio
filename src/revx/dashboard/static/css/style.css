@@ -266,6 +266,8 @@ main {
 }
 
 .state-badge.state-ready_for_review { background: var(--success); color: #000; border-color: var(--success); }
+.state-badge.state-analyzed { background: var(--success); color: #000; border-color: var(--success); }
+.state-badge.state-analyzing { background: var(--warning); color: #000; border-color: var(--warning); }
 .state-badge.state-ingested { background: #2d8cff; color: #fff; border-color: #2d8cff; }
 .state-badge.state-ingesting { background: var(--warning); color: #000; border-color: var(--warning); }
 .state-badge.state-waiting_for_daily_note { background: var(--warning); color: #000; border-color: var(--warning); }

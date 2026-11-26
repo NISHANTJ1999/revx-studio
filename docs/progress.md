@@ -44,6 +44,33 @@
 
 ---
 
+## Milestone 3: Local Media Intelligence, Contact Sheets, Whisper & Proxies
+
+**Status**: Verified & Complete (2026-11-26)
+
+### What Was Built
+- **Scene Boundaries & Defensive Chunking** (`src/revx/media/scene_detector.py`):
+  - Uses PySceneDetect `ContentDetector` and defensively merges micro-scenes (`<1.5s`) and splits long continuous riding clips (`>25s`) into bounded chunks (`is_fallback_chunk=True`).
+- **OpenCV Image-Quality & Exposure Analysis** (`src/revx/media/quality_analyzer.py`):
+  - Computes Laplacian variance sharpness, mean brightness, over/underexposed pixel fractions, per-frame quality flags, and aggregated `ClipQualityReport` usability scores.
+- **Adaptive Frame Extraction & Storyboards** (`src/revx/media/frame_extractor.py`, `src/revx/media/contact_sheet.py`):
+  - Samples frames within strict adaptive budgets (`MAX_FRAMES_PER_CLIP`, `MAX_TOTAL_FRAMES_PER_DAY`), selects sharpest candidates near scene midpoints, stamps `clip_id`, timestamp, scene ID, and quality flag onto every thumbnail, and builds `4x4` JPEG storyboards (`contact_sheet_001.jpg`, ...).
+  - Supports conditional dense evidence extraction only when candidate highlight confidence is uncertain.
+- **Audio Extraction & Local Whisper Transcription** (`src/revx/media/audio_extractor.py`, `src/revx/media/transcriber.py`):
+  - Extracts 16 kHz mono PCM WAV via FFmpeg (skipping silent/video-only clips cleanly), loads PCM directly via Python `wave` + NumPy into `faster-whisper` (`vad_filter=True`), supports multilingual language detection without fabricating missing dialogue, transcribes recorded voice notes, and outputs `transcript.json` + sequential `transcript.srt`.
+- **Proxies, Media Catalog & Idempotent Orchestrator** (`src/revx/media/proxy_generator.py`, `src/revx/media/catalog.py`, `src/revx/media/analyzer.py`, `src/revx/service.py`, `src/revx/api/dashboard.py`):
+  - Generates `720p` H.264 proxies (`h264_videotoolbox` with `libx264` fallback), `media_catalog.json`, `scene_index.json`, and `analysis_summary.json` under `03_WORKSPACE/`, cached idempotently.
+  - Wired into `StudioService` (`INGESTED -> ANALYZING -> ANALYZED`) and exposed in the local dashboard with storyboard preview images and JSON APIs (`/api/job/{day_id}/analysis`, `/api/job/{day_id}/transcript`, `/api/job/{day_id}/contact-sheet/{n}`).
+
+### Verification Evidence (Observed)
+- `ruff check src tests`: **All checks passed** (0 errors).
+- `pytest -v --tb=short`: **120 passed in 6.65s**, zero warnings, including [test_media_intelligence.py](file:///Users/nishantjambhulkar/code/revx-studio/tests/unit/test_media_intelligence.py), [test_milestone3_analysis.py](file:///Users/nishantjambhulkar/code/revx-studio/tests/integration/test_milestone3_analysis.py), and dashboard storyboard tests in [test_dashboard.py](file:///Users/nishantjambhulkar/code/revx-studio/tests/unit/test_dashboard.py).
+
+### Next Step
+- **Milestone 4**: Implement `src/revx/agent/claude_editor.py` using the official authenticated `claude` CLI (`-p --output-format json --json-schema`), persistent channel identity & editorial memory configs (`config/*.yaml`), and structured `DAY_NNN_EDIT_PLAN.json` generation.
+
+---
+
 ## Milestone 2: Automatic Ingestion, Metadata Extraction, Source Manifest & Chronological Sorting
 
 **Status**: Verified & Complete (2026-11-26)

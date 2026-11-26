@@ -106,6 +106,149 @@ class SourceManifest(BaseModel):
     clips: list[SourceClip]
 
 
+# ── Milestone 3: Media Intelligence Models ────────────────────────
+
+
+class SceneSegment(BaseModel):
+    """A candidate scene or bounded ride chunk within a source clip."""
+
+    scene_id: str
+    clip_id: str
+    scene_index: int
+    start_time: float
+    end_time: float
+    duration: float
+    is_fallback_chunk: bool = False
+
+
+class SceneIndex(BaseModel):
+    """Full scene boundary index for a day."""
+
+    day_id: str
+    created_at: datetime.datetime = Field(default_factory=datetime.datetime.now)
+    total_scenes: int
+    scenes: list[SceneSegment]
+
+
+class FrameSample(BaseModel):
+    """A representative frame extracted and scored for image quality."""
+
+    frame_id: str
+    clip_id: str
+    scene_id: str
+    timestamp_seconds: float
+    image_path: str
+    sharpness_score: float
+    mean_brightness: float
+    overexposed_ratio: float
+    underexposed_ratio: float
+    quality_flag: str = "good"
+    is_dense_evidence: bool = False
+
+
+class ClipQualityReport(BaseModel):
+    """Aggregated OpenCV image-quality and exposure signals for a clip."""
+
+    clip_id: str
+    sampled_frame_count: int
+    avg_sharpness: float
+    min_sharpness: float
+    avg_brightness: float
+    overexposed_fraction: float
+    underexposed_fraction: float
+    exposure_status: str
+    blur_status: str
+    usable_score: float
+
+
+class TranscriptSegment(BaseModel):
+    """A timestamped speech segment from local Whisper."""
+
+    segment_id: str
+    clip_id: str
+    start_time: float
+    end_time: float
+    text: str
+    language: str
+    confidence: float = 0.0
+
+
+class ClipTranscript(BaseModel):
+    """Transcription result for a single clip."""
+
+    clip_id: str
+    language: Optional[str] = None
+    duration_seconds: float = 0.0
+    audio_path: Optional[str] = None
+    has_speech: bool = False
+    segments: list[TranscriptSegment] = Field(default_factory=list)
+
+
+class DayTranscript(BaseModel):
+    """Complete transcription output for a production day."""
+
+    day_id: str
+    created_at: datetime.datetime = Field(default_factory=datetime.datetime.now)
+    voice_note_text: Optional[str] = None
+    voice_note_language: Optional[str] = None
+    detected_languages: list[str] = Field(default_factory=list)
+    total_speech_segments: int = 0
+    clips: list[ClipTranscript] = Field(default_factory=list)
+
+
+class MediaCatalogClip(BaseModel):
+    """Indexed summary entry for one clip in media_catalog.json."""
+
+    clip_id: str
+    source_order: int
+    original_filename: str
+    duration_seconds: float
+    resolution: str
+    fps: float
+    codec: str
+    color_profile: str
+    bit_depth: int
+    recording_timestamp: Optional[str] = None
+    proxy_path: Optional[str] = None
+    audio_path: Optional[str] = None
+    scene_count: int
+    frame_count: int
+    has_speech: bool
+    detected_language: Optional[str] = None
+    quality: ClipQualityReport
+
+
+class MediaCatalog(BaseModel):
+    """Compact structured media catalog for a day."""
+
+    day_id: str
+    created_at: datetime.datetime = Field(default_factory=datetime.datetime.now)
+    source_manifest_version: int = 1
+    clip_count: int
+    total_duration_seconds: float
+    clips: list[MediaCatalogClip]
+
+
+class AnalysisSummary(BaseModel):
+    """Top-level Milestone 3 analysis bundle summary."""
+
+    day_id: str
+    analyzed_at: datetime.datetime = Field(default_factory=datetime.datetime.now)
+    clip_count: int
+    scene_count: int
+    frame_count: int
+    contact_sheets: list[str]
+    speech_segment_count: int
+    detected_languages: list[str]
+    highlight_uncertain: bool = False
+    highlight_candidates: list[dict] = Field(default_factory=list)
+    quality_warnings: list[str] = Field(default_factory=list)
+    media_catalog_path: str
+    scene_index_path: str
+    transcript_path: str
+    transcript_srt_path: str
+
+
 class DailyJob(BaseModel):
     """A daily production job."""
 

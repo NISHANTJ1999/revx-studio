@@ -22,7 +22,9 @@ from revx.constants import (
     JobState,
 )
 from revx.ingestion import IngestionError, IngestionPipeline
-from revx.models import IncomingFile, SourceClip, SSDStatus
+from revx.media.analyzer import AnalysisError, MediaAnalyzer
+from revx.media.transcriber import Transcriber
+from revx.models import AnalysisSummary, IncomingFile, SourceClip, SSDStatus
 from revx.storage.database import RevxDatabase
 from revx.storage.file_watcher import FootageWatcher
 from revx.storage.ssd_manager import SSDManager
@@ -41,6 +43,9 @@ class StudioService:
         stability_check_interval: float = DEFAULT_STABILITY_CHECK_INTERVAL,
         ssd_poll_interval: float = 5.0,
         on_note_submitted: Optional[Callable[[str, str], None]] = None,
+        auto_analyze: bool = True,
+        transcriber: Optional[Transcriber] = None,
+        generate_proxies: bool = True,
     ):
         self.db = db
         self.ssd = ssd_manager
@@ -48,6 +53,9 @@ class StudioService:
         self.stability_check_interval = stability_check_interval
         self.ssd_poll_interval = ssd_poll_interval
         self._on_note_submitted = on_note_submitted
+        self.auto_analyze = auto_analyze
+        self._transcriber = transcriber
+        self._generate_proxies = generate_proxies
 
         self._lock = threading.RLock()
         self._watcher: Optional[FootageWatcher] = None
@@ -257,6 +265,8 @@ class StudioService:
                     thread.start()
                 else:
                     self.run_ingestion(day_id)
+                    if self.auto_analyze:
+                        self.run_analysis(day_id)
 
             updated = self.db.get_job(day_id)
             assert updated is not None
@@ -265,8 +275,10 @@ class StudioService:
     def _run_ingestion_safe(self, day_id: str) -> None:
         try:
             self.run_ingestion(day_id)
+            if self.auto_analyze:
+                self.run_analysis(day_id)
         except Exception:
-            logger.exception("Background ingestion failed for %s", day_id)
+            logger.exception("Background pipeline failed for %s", day_id)
 
     def run_ingestion(self, day_id: str) -> list[SourceClip]:
         """Execute Milestone 2 ingestion and source manifest generation for day_id."""
@@ -303,6 +315,24 @@ class StudioService:
                 day_id=day_id,
                 target_state=JobState.INGESTED,
             )
+
+    def run_analysis(self, day_id: str) -> AnalysisSummary:
+        """Execute Milestone 3 local media intelligence for an ingested day."""
+        with self._lock:
+            self.ssd.verify_ssd()
+            has_space, space_msg = self.ssd.has_sufficient_space()
+            if not has_space:
+                self.db.update_job_state(day_id, JobState.NEEDS_ATTENTION, space_msg)
+                raise AnalysisError(space_msg)
+
+            assert self.ssd.workspace_dir is not None
+            analyzer = MediaAnalyzer(
+                db=self.db,
+                workspace_dir=self.ssd.workspace_dir,
+                transcriber=self._transcriber,
+                generate_proxies=self._generate_proxies,
+            )
+            return analyzer.analyze_day(day_id)
 
     # ── Controlled Recovery for Late-Arriving Footage ─────────────
 

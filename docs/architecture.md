@@ -78,6 +78,15 @@ REVX_STUDIO/
 | `cli.py` | M1 | Single-command CLI (`start`, `stop`, `status`, `setup-ssd`, `setup-archive`, `diag`) |
 | `media/ffprobe.py` | M2 | FFprobe video/audio/color metadata (`bit_depth`, `d_log_m` vs `rec709`), creation timestamps, DJI Action 4 filename parsing |
 | `ingestion.py` | M2 | Batch validation, SHA-256 deduplication, UTC-safe chronological sorting, verified atomic copy to `02_ORIGINALS`, immutable `DAY_NNN_source_manifest.json` |
+| `media/scene_detector.py` | M3 | PySceneDetect `ContentDetector` boundaries + defensive chunking/merging |
+| `media/quality_analyzer.py` | M3 | OpenCV Laplacian sharpness and over/underexposure scoring |
+| `media/frame_extractor.py` | M3 | Adaptive sharpest-midpoint sampling, clip/timestamp banner burn-in, conditional dense evidence |
+| `media/contact_sheet.py` | M3 | 4×4 JPEG storyboard sheets (`contact_sheet_001.jpg`, ...) |
+| `media/audio_extractor.py` | M3 | Safe FFmpeg 16 kHz mono WAV extraction for Whisper |
+| `media/transcriber.py` | M3 | Local `faster-whisper` multilingual transcription, `transcript.json`, cumulative `transcript.srt` |
+| `media/proxy_generator.py` | M3 | Compact 720p H.264 proxy clips (`h264_videotoolbox` / `libx264` fallback) |
+| `media/catalog.py` | M3 | Structured `media_catalog.json` builder & highlight uncertainty scoring |
+| `media/analyzer.py` | M3 | Idempotent `MediaAnalyzer` producing `analysis_summary.json` and workspace caches |
 | `notifications.py` | M7 | Native macOS `osascript` notifications |
 
 ## Production Job State Machine

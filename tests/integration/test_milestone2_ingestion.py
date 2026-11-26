@@ -159,7 +159,7 @@ class TestMilestone2IngestionAndManifest:
 
     def test_multiday_old_incoming_files_do_not_retrigger_new_day(self, db, ssd_manager):
         """Old clips left untouched in 01_INCOMING must never recreate a duplicate day."""
-        service = StudioService(db=db, ssd_manager=ssd_manager)
+        service = StudioService(db=db, ssd_manager=ssd_manager, auto_analyze=False)
         incoming = ssd_manager.incoming_dir
 
         c1 = generate_test_clip(incoming / "DJI_0001.MP4", duration=1.0, resolution="320x240")

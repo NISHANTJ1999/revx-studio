@@ -46,7 +46,7 @@
                 <p class="stat">files in 01_INCOMING</p>
             </div>
 
-            <div class="card {{ 'card-ok' if production_state in ('READY_FOR_REVIEW', 'INGESTED') else '' }}">
+            <div class="card {{ 'card-ok' if production_state in ('READY_FOR_REVIEW', 'INGESTED', 'ANALYZED') else '' }}">
                 <h3>Production Stage</h3>
                 <div class="production-state">{{ progress_msg }}</div>
             </div>
@@ -176,6 +176,36 @@
                     </button>
                 </div>
             </form>
+        </section>
+        {% endif %}
+
+        <!-- Local Media Intelligence & Storyboard -->
+        {% if analysis_summary %}
+        <section class="card" style="margin-bottom: 2rem;">
+            <h2>Local Media Intelligence — {{ current_day }}</h2>
+            <p class="stat" style="margin-bottom: 0.75rem;">
+                {{ analysis_summary.scene_count }} scenes · {{ analysis_summary.frame_count }} representative frames ·
+                {{ analysis_summary.speech_segment_count }} speech segments
+                {% if analysis_summary.detected_languages %}
+                ({{ analysis_summary.detected_languages | join(', ') }})
+                {% endif %}
+                · <a href="/api/job/{{ current_day }}/analysis" style="color: var(--accent);">Analysis JSON</a>
+                · <a href="/api/job/{{ current_day }}/transcript" style="color: var(--accent);">Transcript JSON</a>
+            </p>
+            {% if analysis_summary.quality_warnings %}
+            <div class="warning-banner" style="margin-bottom: 1rem;">
+                Quality Signals: {{ analysis_summary.quality_warnings | join(' | ') }}
+            </div>
+            {% endif %}
+            {% if contact_sheet_indices %}
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem;">
+                {% for idx in contact_sheet_indices %}
+                <div>
+                    <img src="/api/job/{{ current_day }}/contact-sheet/{{ idx }}" alt="Contact sheet {{ idx }}" style="width: 100%; border-radius: 8px; border: 1px solid var(--border);">
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
         </section>
         {% endif %}
 
