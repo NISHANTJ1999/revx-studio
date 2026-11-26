@@ -65,3 +65,12 @@ def incoming_dir(ssd_dir) -> Path:
 def originals_dir(ssd_dir) -> Path:
     """Return the 02_ORIGINALS directory."""
     return ssd_dir / SSD_ROOT_NAME / "02_ORIGINALS"
+
+
+@pytest.fixture(autouse=True)
+def _isolate_discord_config(tmp_path, monkeypatch):
+    """Prevent tests from reading or writing the user's real Discord webhook config."""
+    import revx.notifications as notif_mod
+
+    monkeypatch.setattr(notif_mod, "DISCORD_CONFIG_FILE", tmp_path / "discord_config.json")
+    monkeypatch.delenv("REVX_DISCORD_WEBHOOK_URL", raising=False)

@@ -131,8 +131,8 @@
 - **Automated Quality Control Validator** (`src/revx/quality_control/validator.py`):
   - Single-pass FFmpeg + FFprobe + Pillow verification before promoting exports to `READY_FOR_REVIEW`: checks file & stream integrity (`FINAL` + `PREVIEW` + Thumbnail), target resolution & FPS, Rec.709 color tags (`bt709` space/primaries/transfer + `yuv420p`), duration & A/V sync drift, EBU R128 loudness/true-peak clipping (`ebur128`), unexpected prolonged black frames (`blackdetect`, cleanly excluding intentional tail fade-outs), unexpected dead silence (`silencedetect`), SRT timecode order/bounds, and `02_ORIGINALS/` file preservation.
   - Atomically writes `04_EXPORTS/DAY_NNN/METADATA/DAY_NNN_qc_report.json` on both pass and fail.
-- **Native macOS Notifications** (`src/revx/notifications.py`):
-  - Completion (`READY_FOR_REVIEW`), QC/stage errors (`02_ORIGINALS` safe), Claude usage-limit checkpoints, and SSD disconnection alerts via `osascript` (`REVX_DISABLE_NOTIFICATIONS=1` override supported).
+- **Native macOS & Discord Notifications** (`src/revx/notifications.py`, `src/revx/api/dashboard.py`, `src/revx/cli.py`):
+  - Completion (`READY_FOR_REVIEW` with resolution/duration/loudness/export path fields), QC/stage errors (`02_ORIGINALS` safe), Claude usage-limit checkpoints, and SSD disconnection alerts via both `osascript` and rich Discord Webhook embeds (`discord_config.json` with `0600` perms / `REVX_DISCORD_WEBHOOK_URL` / dashboard setup form / `revx setup-discord`, with `REVX_DISABLE_NOTIFICATIONS=1` override supported).
 - **Stage-Checkpoint Recovery & Dashboard Controls** (`src/revx/service.py`, `src/revx/api/dashboard.py`, `src/revx/dashboard/templates/dashboard.html`):
   - Added `StudioService.run_qc()` and checkpoint-aware `StudioService.resume_day()` honoring `MAX_STAGE_RETRIES=3` without repeating completed ingestion/analysis/planning stages, plus `GET /api/job/{day_id}/qc`, `POST /job/{day_id}/qc`, and `POST /job/{day_id}/resume`.
 - **macOS `launchd` Service Installer & CLI** (`src/revx/launchd.py`, `src/revx/cli.py`, `scripts/{install,uninstall}-launchd.sh`):
@@ -140,7 +140,7 @@
 
 ### Verification Evidence (Observed)
 - `ruff check src tests`: **All checks passed** (0 errors).
-- `pytest -v --tb=short`: **145 passed in 15.96s**, including [test_milestone7_qc_launchd_notify.py](file:///Users/nishantjambhulkar/code/revx-studio/tests/unit/test_milestone7_qc_launchd_notify.py) and full M1→M7 pipeline + checkpoint recovery tests in [test_milestone7_qc_and_recovery.py](file:///Users/nishantjambhulkar/code/revx-studio/tests/integration/test_milestone7_qc_and_recovery.py).
+- `pytest -v --tb=short`: **146 passed in 16.43s**, including [test_milestone7_qc_launchd_notify.py](file:///Users/nishantjambhulkar/code/revx-studio/tests/unit/test_milestone7_qc_launchd_notify.py) (QC validator, macOS notifications, Discord webhook validation/masking/embed delivery & dashboard routes, launchd installer) and full M1→M7 pipeline + checkpoint recovery tests in [test_milestone7_qc_and_recovery.py](file:///Users/nishantjambhulkar/code/revx-studio/tests/integration/test_milestone7_qc_and_recovery.py).
 
 ### Next Step
 - **Milestone 8**: End-to-end integration validation with real DJI Osmo Action 4 D-Log M camera footage on `/Volumes/NISHANT`.

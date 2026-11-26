@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import plistlib
+import stat
 import subprocess
 from pathlib import Path
 
+import pytest
+from fastapi.testclient import TestClient
 from PIL import Image
 
+from revx.api.dashboard import create_app
 from revx.editor.subtitle_renderer import write_final_srt
 from revx.editor.timeline_builder import (
     ExecutionTimeline,
@@ -29,12 +33,18 @@ from revx.models import (
     TitleConfiguration,
 )
 from revx.notifications import (
+    clear_discord_webhook_url,
+    load_discord_webhook_url,
+    mask_discord_webhook_url,
     notify,
     notify_claude_usage_paused,
     notify_job_complete,
     notify_job_failed,
     notify_qc_failed,
     notify_ssd_disconnected,
+    save_discord_webhook_url,
+    send_discord_notification,
+    validate_discord_webhook_url,
 )
 from revx.quality_control import (
     QualityControlValidator,
@@ -320,3 +330,96 @@ class TestMilestone7NotificationsAndLaunchd:
         assert uninstall_launch_agent(launch_agents_dir=agents_dir, unload_now=False) is True
         assert not plist_file.exists()
         assert uninstall_launch_agent(launch_agents_dir=agents_dir, unload_now=False) is False
+
+    def test_discord_webhook_validation_config_and_rich_embed_delivery(self, db, ssd_manager, tmp_path, monkeypatch):
+        sample_url = "https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz"
+        assert validate_discord_webhook_url(f"  {sample_url}  ") == sample_url
+        with pytest.raises(ValueError):
+            validate_discord_webhook_url("https://example.com/not-discord")
+
+        masked = mask_discord_webhook_url(sample_url)
+        assert "AbCd...WxYz" in masked
+        assert "EfGhIjKlMnOpQrStUv" not in masked
+
+        cfg_file = tmp_path / "cfg" / "discord_config.json"
+        save_discord_webhook_url(sample_url, config_path=cfg_file)
+        assert cfg_file.exists()
+        assert stat.S_IMODE(cfg_file.stat().st_mode) == 0o600
+        assert load_discord_webhook_url(config_path=cfg_file) == sample_url
+
+        sent_payloads: list[tuple[str, dict]] = []
+
+        class _FakeResp:
+            status_code = 204
+
+        def _fake_post(url: str, *, json: dict, timeout: float):
+            sent_payloads.append((url, json))
+            return _FakeResp()
+
+        assert (
+            send_discord_notification(
+                title="REVX Studio",
+                message="DAY_001 ready",
+                subtitle="Production Complete",
+                fields={"Spec": "3840x2160 @ 30fps"},
+                config_path=cfg_file,
+                http_post=_fake_post,
+            )
+            is True
+        )
+        assert len(sent_payloads) == 1
+        assert sent_payloads[0][0] == sample_url
+        embed = sent_payloads[0][1]["embeds"][0]
+        assert "Production Complete" in embed["title"]
+        assert embed["fields"][0]["name"] == "Spec"
+
+        # Network errors never crash callers
+        def _broken_post(*args, **kwargs):
+            raise RuntimeError("offline")
+
+        assert (
+            send_discord_notification(
+                title="REVX",
+                message="offline test",
+                config_path=cfg_file,
+                http_post=_broken_post,
+            )
+            is False
+        )
+
+        assert clear_discord_webhook_url(config_path=cfg_file) is True
+        assert load_discord_webhook_url(config_path=cfg_file) is None
+
+        # Dashboard API / HTML form never exposes raw token
+        app = create_app(db=db, ssd_manager=ssd_manager)
+        client = TestClient(app)
+
+        bad_resp = client.post("/api/setup-discord", data={"webhook_url": "http://bad.local/hook", "action": "save"})
+        assert bad_resp.status_code == 400
+
+        ok_resp = client.post("/api/setup-discord", data={"webhook_url": sample_url, "action": "save"})
+        assert ok_resp.status_code == 200
+        assert ok_resp.json()["configured"] is True
+        assert "EfGhIjKlMnOpQrStUv" not in ok_resp.text
+
+        html = client.get("/").text
+        assert "Discord Notifications" in html
+        assert "AbCd...WxYz" in html
+        assert sample_url not in html
+
+        monkeypatch.setattr("revx.notifications.httpx.post", _fake_post)
+        real_run = subprocess.run
+        monkeypatch.setattr(
+            subprocess,
+            "run",
+            lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", "") if cmd and cmd[0] == "osascript" else real_run(cmd, **kw),
+        )
+        test_ping = client.post("/api/test-discord")
+        assert test_ping.status_code == 200
+        assert test_ping.json()["sent"] is True
+        assert len(sent_payloads) == 2
+
+        clear_resp = client.post("/api/setup-discord", data={"action": "clear"})
+        assert clear_resp.status_code == 200
+        assert clear_resp.json()["configured"] is False
+

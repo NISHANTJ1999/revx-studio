@@ -29,6 +29,13 @@ from revx.constants import (
 )
 from revx.launchd import install_launch_agent, uninstall_launch_agent
 from revx.logging_config import setup_logging
+from revx.notifications import (
+    clear_discord_webhook_url,
+    load_discord_webhook_url,
+    mask_discord_webhook_url,
+    notify,
+    save_discord_webhook_url,
+)
 from revx.service import StudioService
 from revx.storage.database import RevxDatabase
 from revx.storage.ssd_manager import SSDManager
@@ -92,6 +99,23 @@ def main() -> None:
         "--unload", action="store_true", help="Unload the LaunchAgent via launchctl before removal"
     )
 
+    # setup-discord / test-discord
+    discord_parser = subparsers.add_parser(
+        "setup-discord", help="Configure a Discord webhook URL for mobile/desktop notifications"
+    )
+    discord_parser.add_argument(
+        "webhook_url",
+        nargs="?",
+        help="Discord webhook URL (https://discord.com/api/webhooks/...)",
+    )
+    discord_parser.add_argument(
+        "--clear", action="store_true", help="Remove configured Discord webhook"
+    )
+    discord_parser.add_argument(
+        "--test", action="store_true", help="Send a test alert after saving"
+    )
+    subparsers.add_parser("test-discord", help="Send a test notification to macOS & Discord")
+
     args = parser.parse_args()
 
     if args.command == "start":
@@ -112,6 +136,10 @@ def main() -> None:
         _cmd_install_service(args)
     elif args.command == "uninstall-service":
         _cmd_uninstall_service(args)
+    elif args.command == "setup-discord":
+        _cmd_setup_discord(args)
+    elif args.command == "test-discord":
+        _cmd_test_discord()
     else:
         parser.print_help()
 
@@ -251,6 +279,11 @@ def _cmd_status() -> None:
     if recovery:
         print(f"  Recovery Queue: {len(recovery)} late file(s) flagged")
 
+    discord_url = load_discord_webhook_url()
+    print(
+        f"  Discord Alerts: {'Configured (' + mask_discord_webhook_url(discord_url) + ')' if discord_url else 'Not configured'}"
+    )
+
     db.close()
     print()
 
@@ -355,6 +388,10 @@ def _cmd_diag() -> None:
 
     plist = Path.home() / "Library" / "LaunchAgents" / "com.revx.studio.plist"
     print(f"  LaunchAgent: {'Installed' if plist.exists() else 'Not installed'} ({plist})")
+    discord_url = load_discord_webhook_url()
+    print(
+        f"  Discord Webhook: {mask_discord_webhook_url(discord_url) if discord_url else 'Not configured'}"
+    )
     print()
 
 
@@ -393,6 +430,48 @@ def _cmd_uninstall_service(args) -> None:
     setup_logging(log_to_file=False)
     removed = uninstall_launch_agent(unload_now=bool(args.unload))
     print("LaunchAgent removed." if removed else "LaunchAgent was not installed.")
+
+
+def _cmd_setup_discord(args) -> None:
+    """Configure or clear the Discord webhook URL."""
+    setup_logging(log_to_file=False)
+    if args.clear:
+        cleared = clear_discord_webhook_url()
+        print("Discord webhook removed." if cleared else "No Discord webhook was configured.")
+        return
+
+    if not args.webhook_url:
+        print("Provide a Discord webhook URL or pass --clear.")
+        sys.exit(1)
+
+    try:
+        saved = save_discord_webhook_url(args.webhook_url)
+        print(f"Discord webhook saved ({mask_discord_webhook_url(args.webhook_url)}) -> {saved}")
+        if args.test:
+            _cmd_test_discord()
+    except ValueError as exc:
+        print(f"Discord setup failed: {exc}")
+        sys.exit(1)
+
+
+def _cmd_test_discord() -> None:
+    """Send a test notification to configured Discord webhook and macOS."""
+    setup_logging(log_to_file=False)
+    url = load_discord_webhook_url()
+    if not url:
+        print("Discord webhook is not configured. Run: revx setup-discord <WEBHOOK_URL>")
+        sys.exit(1)
+    ok = notify(
+        title="REVX Studio",
+        message="Discord mobile & desktop alerts are active.",
+        subtitle="Test Alert",
+        discord_fields={"Channel": mask_discord_webhook_url(url)},
+    )
+    if ok:
+        print(f"Test notification sent cleanly ({mask_discord_webhook_url(url)}).")
+    else:
+        print("Notification failed to send; check logs and network.")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

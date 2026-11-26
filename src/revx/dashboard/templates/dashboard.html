@@ -427,6 +427,41 @@
             </table>
         </section>
         {% endif %}
+
+        <!-- Discord Mobile & Desktop Alerts -->
+        <section class="card" style="margin-top: 2rem;">
+            <h2>Discord Notifications</h2>
+            {% if discord_configured %}
+            <p class="stat" style="margin-bottom: 0.75rem;">
+                Status: <strong style="color: var(--success);">Connected</strong> · <code>{{ discord_masked }}</code>
+            </p>
+            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1rem;">
+                <form method="post" action="/discord/configure">
+                    <input type="hidden" name="action" value="test">
+                    <button type="submit" class="btn-secondary">Send Test Discord Alert</button>
+                </form>
+                <form method="post" action="/discord/configure">
+                    <input type="hidden" name="action" value="clear">
+                    <button type="submit" class="btn-secondary">Disconnect Webhook</button>
+                </form>
+            </div>
+            {% else %}
+            <p class="stat" style="margin-bottom: 0.75rem;">
+                Receive 4K completion, QC failure, Claude quota pause, and SSD disconnect alerts on your phone via Discord Webhook.
+            </p>
+            {% endif %}
+            <form method="post" action="/discord/configure" class="inline-form">
+                <input type="hidden" name="action" value="save">
+                <input
+                    type="password"
+                    name="webhook_url"
+                    placeholder="https://discord.com/api/webhooks/..."
+                    class="text-input"
+                    required
+                >
+                <button type="submit" class="btn-submit">{{ 'Update Webhook' if discord_configured else 'Save Discord Webhook' }}</button>
+            </form>
+        </section>
     </main>
 
     <footer>

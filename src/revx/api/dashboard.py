@@ -23,6 +23,13 @@ from fastapi.templating import Jinja2Templates
 
 from revx.constants import JobState
 from revx.models import SSDStatus
+from revx.notifications import (
+    clear_discord_webhook_url,
+    load_discord_webhook_url,
+    mask_discord_webhook_url,
+    notify,
+    save_discord_webhook_url,
+)
 from revx.storage.database import RevxDatabase
 from revx.storage.file_watcher import is_supported_video_path
 from revx.storage.ssd_manager import SSDManager
@@ -133,6 +140,7 @@ def create_app(
         available_volumes = (
             ssd_manager.list_external_volumes() if not ssd_manager.is_configured else []
         )
+        discord_url = load_discord_webhook_url()
 
         needs_note = bool(
             active_job
@@ -191,6 +199,8 @@ def create_app(
                 "active_job": active_job,
                 "needs_note": needs_note,
                 "available_volumes": available_volumes,
+                "discord_configured": bool(discord_url),
+                "discord_masked": mask_discord_webhook_url(discord_url) if discord_url else None,
             },
         )
 
@@ -281,6 +291,7 @@ def create_app(
             "recovery_flagged": len(recovery_files),
             "active_job": active_job,
             "latest_job": latest_job,
+            "discord_configured": bool(load_discord_webhook_url()),
         }
 
     @app.get("/api/jobs")
@@ -473,6 +484,57 @@ def create_app(
             }
         except Exception as exc:
             return JSONResponse({"status": "error", "message": str(exc)}, status_code=400)
+
+    @app.post("/api/setup-discord")
+    async def api_setup_discord(webhook_url: str = Form(""), action: str = Form("save")):
+        """Save or clear a Discord webhook URL cleanly."""
+        if action == "clear":
+            clear_discord_webhook_url()
+            return {"status": "ok", "configured": False}
+        try:
+            save_discord_webhook_url(webhook_url)
+            return {
+                "status": "ok",
+                "configured": True,
+                "masked_url": mask_discord_webhook_url(webhook_url),
+            }
+        except ValueError as exc:
+            return JSONResponse({"status": "error", "message": str(exc)}, status_code=400)
+
+    @app.post("/discord/configure")
+    async def configure_discord_form(webhook_url: str = Form(""), action: str = Form("save")):
+        """Dashboard HTML form endpoint to save, clear, or test Discord webhook."""
+        if action == "clear":
+            clear_discord_webhook_url()
+        elif action == "test":
+            notify(
+                title="REVX Studio",
+                message="Test alert from REVX Studio dashboard.",
+                subtitle="Notification Check",
+            )
+        elif webhook_url.strip():
+            try:
+                save_discord_webhook_url(webhook_url)
+            except ValueError as exc:
+                return JSONResponse({"status": "error", "message": str(exc)}, status_code=400)
+        return RedirectResponse(url="/", status_code=303)
+
+    @app.post("/api/test-discord")
+    async def api_test_discord():
+        """Send a test notification to macOS & configured Discord webhook."""
+        url = load_discord_webhook_url()
+        if not url:
+            return JSONResponse(
+                {"status": "error", "message": "Discord webhook is not configured"},
+                status_code=400,
+            )
+        sent = notify(
+            title="REVX Studio",
+            message="Test alert from REVX Studio.",
+            subtitle="Notification Check",
+            discord_fields={"Webhook": mask_discord_webhook_url(url)},
+        )
+        return {"status": "ok" if sent else "failed", "sent": sent}
 
     return app
 

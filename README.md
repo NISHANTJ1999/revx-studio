@@ -41,6 +41,8 @@ open http://127.0.0.1:8765
 | `revx resume DAY_001` | Resume a failed or paused day from its last checkpoint |
 | `revx install-service [--load]` | Install macOS `launchd` auto-start LaunchAgent |
 | `revx uninstall-service [--unload]` | Remove macOS `launchd` LaunchAgent |
+| `revx setup-discord <WEBHOOK_URL>` | Save a Discord webhook URL for phone/desktop alerts |
+| `revx test-discord` | Send a test alert to macOS & Discord |
 | `revx diag` | Run system diagnostics |
 
 ## Architecture

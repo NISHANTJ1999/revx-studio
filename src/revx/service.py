@@ -421,7 +421,17 @@ class StudioService:
             )
             try:
                 report = validator.validate_day(day_id, raise_on_fail=True)
-                self._notify(notify_job_complete, day_id)
+                self._notify(
+                    notify_job_complete,
+                    day_id,
+                    {
+                        "resolution": report.actual_resolution,
+                        "fps": report.actual_fps,
+                        "duration": report.actual_duration_seconds,
+                        "lufs": report.integrated_lufs,
+                        "export_path": str(report.final_video_path),
+                    },
+                )
                 return report
             except QualityControlError as exc:
                 failures = exc.report.failures if exc.report else [str(exc)]
