@@ -140,7 +140,11 @@ def send_discord_notification(
             for k, v in fields.items()
         ]
 
-    payload = {"username": "REVX Studio", "embeds": [embed]}
+    payload = {
+        "username": "REVX Studio",
+        "content": f"**{subtitle or title}**: {message}",
+        "embeds": [embed],
+    }
 
     try:
         post_fn = http_post or httpx.post
