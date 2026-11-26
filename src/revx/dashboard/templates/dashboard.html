@@ -189,14 +189,23 @@
         <!-- Daily Creative Note & Interactive Voice Recorder -->
         {% if needs_note %}
         <section class="card card-highlight note-section" data-section="brief">
-            <h2>What happened today?</h2>
+            <h2>What happened today? — Story &amp; Highlight Brief for Claude</h2>
+            {% if has_detected_clips %}
             <p class="stat" style="margin-bottom: 0.75rem;">
-                Describe the day's ride and main highlight — tap quick ride tags, type a brief, or record a voice note. Submitting starts automated production.
+                Clips detected for <strong>{{ current_day }}</strong>! Describe the ride story and main highlight below (or record a voice note), then click Submit to start automated editing.
             </p>
+            {% else %}
+            <p class="stat" style="margin-bottom: 0.75rem;">
+                Drop your DJI MP4/MOV clips into <code>{{ incoming_dir_hint }}</code> when ready — you can also pre-write or record today's ride story &amp; highlight for Claude right now.
+            </p>
+            {% endif %}
 
             {% if active_job and active_job.creative_note %}
             <div class="saved-note">
-                <strong>Current saved note:</strong> {{ active_job.creative_note }}
+                <strong>Current saved brief:</strong> {{ active_job.creative_note }}
+                {% if not has_detected_clips %}
+                <span class="stat"> — saved! Waiting for footage in <code>01_INCOMING</code>.</span>
+                {% endif %}
             </div>
             {% endif %}
 
@@ -241,7 +250,7 @@
                         <input type="file" id="voice-note-file" name="voice_note" accept="audio/*">
                     </label>
                     <button type="submit" class="btn-submit">
-                        Submit Daily Brief
+                        {{ 'Submit Daily Brief & Start Production' if has_detected_clips else 'Save Daily Brief (Draft for Next Clips)' }}
                     </button>
                 </div>
             </form>

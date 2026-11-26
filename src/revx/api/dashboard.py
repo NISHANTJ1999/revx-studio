@@ -152,8 +152,15 @@ def create_app(
         discord_url = load_discord_webhook_url()
 
         needs_note = bool(
-            active_job
-            and active_job["state"] in JobState.OPEN_FOR_FOOTAGE_STATES
+            ssd_manager.is_configured
+            and not selected_job
+            and (
+                active_job is None
+                or active_job["state"] in JobState.OPEN_FOR_FOOTAGE_STATES
+            )
+        )
+        has_detected_clips = bool(
+            active_job and len(db.get_incoming_files(day_id=active_job["day_id"])) > 0
         )
 
         ssd_total_num = float(storage["total_gb"] or 0.0)
@@ -222,6 +229,8 @@ def create_app(
                 "active_job": active_job,
                 "display_job": display_job,
                 "needs_note": needs_note,
+                "has_detected_clips": has_detected_clips,
+                "incoming_dir_hint": str(ssd_manager.incoming_dir) if ssd_manager.incoming_dir else "01_INCOMING",
                 "available_volumes": available_volumes,
                 "discord_configured": bool(discord_url),
                 "discord_masked": mask_discord_webhook_url(discord_url) if discord_url else None,
@@ -233,12 +242,27 @@ def create_app(
         creative_note: str = Form(""),
         voice_note: Optional[UploadFile] = File(None),
     ):
-        """Submit the daily creative note or recorded voice note and trigger ingestion."""
-        active_job = db.get_active_job()
-        if not active_job:
+        """Submit or pre-save the daily creative note / voice note for Claude."""
+        note_text = creative_note.strip()
+        has_voice = bool(voice_note and voice_note.filename)
+        if not note_text and not has_voice:
             return RedirectResponse(url="/", status_code=303)
 
-        day_id = active_job["day_id"]
+        active_job = db.get_active_job()
+        if active_job and active_job["state"] not in JobState.OPEN_FOR_FOOTAGE_STATES:
+            return RedirectResponse(url="/", status_code=303)
+
+        if not active_job:
+            day_id = db.create_job()
+            db.update_job_state(day_id, JobState.WAITING_FOR_DAILY_NOTE)
+            if ssd_manager.is_configured:
+                try:
+                    export_dir = ssd_manager.ensure_day_export_dirs(day_id)
+                    db.set_export_path(day_id, str(export_dir))
+                except RuntimeError:
+                    pass
+        else:
+            day_id = active_job["day_id"]
 
         voice_note_path: Optional[str] = None
         if voice_note and voice_note.filename:
@@ -254,11 +278,10 @@ def create_app(
                     voice_note_path = str(dest)
                     logger.info("Saved voice note: %s (%d bytes)", dest, len(content))
 
-        note_text = creative_note.strip()
         if not note_text and voice_note_path:
             note_text = "(Voice note submitted — pending transcription)"
-        elif not note_text:
-            return RedirectResponse(url="/", status_code=303)
+
+        has_clips = len(db.get_incoming_files(day_id=day_id)) > 0
 
         if service is not None:
             service.submit_daily_note(
@@ -266,7 +289,7 @@ def create_app(
                 note_text,
                 voice_note_path=voice_note_path,
                 run_async=True,
-                auto_ingest=True,
+                auto_ingest=has_clips,
             )
         else:
             db.set_creative_note(day_id, note_text, voice_note_path=voice_note_path)

@@ -389,3 +389,41 @@ class TestDashboardRoutes:
         assert "All Workspace" in html
         assert "1080p Review Preview Player" in html
         assert "Live Engine Logs" in html
+
+    def test_pre_footage_daily_brief_visible_and_preserves_until_clips_arrive(self, db, ssd_manager):
+        service = StudioService(db=db, ssd_manager=ssd_manager, auto_analyze=False)
+        app = create_app(db=db, ssd_manager=ssd_manager, service=service)
+        c = TestClient(app)
+
+        # Idle dashboard with 0 clips must STILL show where to enter today's story & highlight
+        idle_html = c.get("/").text
+        assert "What happened today?" in idle_html
+        assert "Save Daily Brief" in idle_html
+
+        # Pre-save note before copying clips
+        resp = c.post(
+            "/submit-note",
+            data={"creative_note": "Highlight: overtook convoy on misty mountain hairpin."},
+            follow_redirects=False,
+        )
+        assert resp.status_code == 303
+        job = db.get_job("DAY_001")
+        assert job is not None
+        assert job["state"] == JobState.WAITING_FOR_DAILY_NOTE
+        assert "hairpin" in job["creative_note"]
+
+        # Drop clip later -> attaches to DAY_001 cleanly and keeps note ready to launch
+        clip_path = ssd_manager.incoming_dir / "DJI_20261126093000_0001_D.MP4"
+        generate_test_clip(clip_path, duration=1.0, resolution="320x240")
+        assigned = service.handle_incoming_file(
+            IncomingFile(
+                filename=clip_path.name,
+                filepath=clip_path,
+                size_bytes=clip_path.stat().st_size,
+                is_stable=True,
+            )
+        )
+        assert assigned == "DAY_001"
+        ready_html = c.get("/").text
+        assert "Submit Daily Brief" in ready_html
+        assert "hairpin" in ready_html
